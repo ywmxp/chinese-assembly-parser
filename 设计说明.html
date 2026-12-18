@@ -1,0 +1,1061 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>中文依赖解析器设计说明</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&display=swap">
+<style>
+/* 布局：单栏阅读宽度的技术说明书；规则表用论文图 2 的配色约定——绿色=去抑制，红色=抑制 */
+:root {
+  --bg: #f5f7f8;
+  --surface: #ffffff;
+  --ink: #17212a;
+  --muted: #56636f;
+  --line: #d9e0e5;
+  --accent: #0d6672;
+  --accent-soft: #e1f0f2;
+  --code-bg: #edf1f3;
+  --green: #1d6f38;
+  --green-soft: #e1f2e6;
+  --red: #a8271f;
+  --red-soft: #fae6e3;
+  --amber: #7d5300;
+  --amber-soft: #f8eed6;
+  --font-display: "Noto Serif SC", "Songti SC", "STSong", serif;
+  --font-body: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1418;
+    --surface: #151c22;
+    --ink: #e3e9ee;
+    --muted: #97a4b0;
+    --line: #29343d;
+    --accent: #62c3cf;
+    --accent-soft: #14333a;
+    --code-bg: #1b242b;
+    --green: #74d394;
+    --green-soft: #163223;
+    --red: #ff8f85;
+    --red-soft: #3b1d1a;
+    --amber: #f0c46e;
+    --amber-soft: #342914;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1418;
+  --surface: #151c22;
+  --ink: #e3e9ee;
+  --muted: #97a4b0;
+  --line: #29343d;
+  --accent: #62c3cf;
+  --accent-soft: #14333a;
+  --code-bg: #1b242b;
+  --green: #74d394;
+  --green-soft: #163223;
+  --red: #ff8f85;
+  --red-soft: #3b1d1a;
+  --amber: #f0c46e;
+  --amber-soft: #342914;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.75;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 64px;
+}
+.page {
+  max-width: 880px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+header.hero {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.eyebrow {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+h1, h2, h3 {
+  font-family: var(--font-display);
+  line-height: 1.35;
+  text-wrap: balance;
+  margin: 0;
+}
+h1 { font-size: 34px; }
+h2 { font-size: 25px; padding-top: 8px; }
+h3 { font-size: 19px; margin-top: 8px; }
+p { margin: 0; }
+.lede { color: var(--muted); font-size: 17px; max-width: 46em; }
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  scroll-margin-top: 16px;
+}
+a { color: var(--accent); }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+ul, ol { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 6px; }
+strong { font-weight: 700; }
+code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+pre {
+  margin: 0;
+  background: var(--code-bg);
+  border-radius: 8px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.code-title { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); margin-bottom: -10px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-size: 14px; align-items: center; }
+.tag {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+  padding: 0 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  vertical-align: 0.1em;
+}
+.tag.verified { background: var(--green-soft); color: var(--green); }
+.tag.source { background: var(--accent-soft); color: var(--accent); }
+.tag.advice { background: var(--amber-soft); color: var(--amber); }
+
+.toc {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 20px;
+}
+.toc ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 24px; padding-left: 1.6em; }
+.toc a { text-decoration: none; }
+.toc a:hover { text-decoration: underline; }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.fact { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fact .value { font-family: var(--font-display); font-size: 26px; font-variant-numeric: tabular-nums; }
+.fact .label { color: var(--muted); font-size: 14px; line-height: 1.5; }
+
+.note { background: var(--accent-soft); border-radius: 8px; padding: 12px 16px; }
+.note.warn { background: var(--amber-soft); }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+th { font-weight: 500; color: var(--muted); background: var(--bg); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td.nowrap { white-space: nowrap; }
+
+.pipeline { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+.step { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.step b { font-size: 14.5px; }
+.step span { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.arrow { align-self: center; color: var(--muted); }
+
+.tree, .tree ul { list-style: none; padding-left: 0; gap: 0; }
+.tree ul { margin-left: 14px; padding-left: 16px; border-left: 1px solid var(--line); }
+.tree li { padding: 3px 0; }
+.tree .area { font-family: var(--font-mono); font-size: 13.5px; font-weight: 500; }
+.tree .why { color: var(--muted); font-size: 14px; }
+
+.rule-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.rule-card h3 { margin: 0; }
+.rule-card .words { color: var(--muted); font-size: 14px; }
+.rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.rules > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rules .phase { font-size: 13px; color: var(--muted); font-weight: 500; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-family: var(--font-mono); font-size: 12.5px; padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
+.chip.dis { background: var(--green-soft); color: var(--green); }
+.chip.inh { background: var(--red-soft); color: var(--red); }
+.chip.none { background: var(--code-bg); color: var(--muted); }
+.rule-card dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 15px; }
+.rule-card dt { color: var(--muted); font-size: 14px; }
+.rule-card dd { margin: 0; min-width: 0; }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+details > summary { cursor: pointer; font-weight: 500; }
+details[open] > summary { margin-bottom: 10px; }
+
+.steps { counter-reset: step; list-style: none; padding-left: 0; gap: 18px; }
+.steps > li { counter-increment: step; display: grid; grid-template-columns: 34px 1fr; gap: 4px 12px; }
+.steps > li::before { content: counter(step); font-family: var(--font-display); font-size: 18px; color: var(--accent); background: var(--accent-soft); border-radius: 50%; width: 30px; height: 30px; display: grid; place-items: center; line-height: 1; }
+.steps > li > div { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+
+@media (max-width: 520px) {
+  h1 { font-size: 27px; }
+  h2 { font-size: 21px; }
+  .rule-card dl { grid-template-columns: 1fr; gap: 2px; }
+  .rule-card dd { margin-bottom: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header class="hero">
+  <div class="eyebrow">形式语言与自动机 · 课程设计任务二 · 组内参考，不提交</div>
+  <h1>中文依赖解析器设计说明</h1>
+  <p class="lede">把 dmitropolsky/assemblies 中基于集合演算的英文依赖解析器迁移到中文：先讲清原版代码怎么工作，再给出中文的脑区、词性规则、分词和动作选择设计，最后是照着做就能完成的实现步骤。文中的规则就是 <code>源代码/</code> 中实际运行的版本。</p>
+  <div class="legend">
+    <span>每条结论的来源：</span>
+    <span><span class="tag verified">实测</span> 运行源代码实际得到</span>
+    <span><span class="tag source">源码</span> 阅读原版代码确认</span>
+    <span><span class="tag advice">建议</span> 推荐做法，未单独测试</span>
+  </div>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <ol>
+    <li><a href="#summary">结论速览</a></li>
+    <li><a href="#original">先读懂原版解析器</a></li>
+    <li><a href="#requirements">需求与输出约定</a></li>
+    <li><a href="#architecture">总体架构</a></li>
+    <li><a href="#areas">脑区与读出规则</a></li>
+    <li><a href="#rules">词性规则（核心）</a></li>
+    <li><a href="#selection">动作选择：一个形容词，三种用法</a></li>
+    <li><a href="#segmentation">分词</a></li>
+    <li><a href="#walkthrough">逐词走一遍</a></li>
+    <li><a href="#implementation">实现步骤</a></li>
+    <li><a href="#debugging">调试指南</a></li>
+    <li><a href="#tests">测试用例与稳定性</a></li>
+    <li><a href="#limits">已知局限</a></li>
+    <li><a href="#report">报告与分工</a></li>
+  </ol>
+</nav>
+
+<section id="summary">
+  <h2>1 结论速览</h2>
+  <div class="facts">
+    <div class="fact"><span class="value">36 / 36</span><span class="label">全部测试用例解析正确（seed 0）<span class="tag verified">实测</span></span></div>
+    <div class="fact"><span class="value">180 / 180</span><span class="label">换 5 个随机种子各跑一遍，全部正确 <span class="tag verified">实测</span></span></div>
+    <div class="fact"><span class="value">≈ 1.4 s</span><span class="label">每句耗时，36 句共约 50 秒 <span class="tag verified">实测</span></span></div>
+    <div class="fact"><span class="value">1 行</span><span class="label"><code>brain.py</code> 的改动：修一处随机数问题，让结果完全由种子决定</span></div>
+  </div>
+  <p>整体思路一句话：<strong>原版的神经集模拟和解析主循环基本不动，换掉的是“语言描述”</strong>，即脑区、词汇表、每个词的 pre/post 规则和读出规则；另外在前面加上中文特有的分词和动作选择。关键设计有五条：</p>
+  <ol>
+    <li><strong>分词：</strong>jieba 加入解析器的词汇表并给高词频，保证切出来的都是词汇表里的词。</li>
+    <li><strong>的 / 地 / 了：</strong>作为助词放进 LEX，但动作为空，激活后什么也不投影。</li>
+    <li><strong>形容词兼类：</strong>看后一个词选动作。后面是“的”就作定语，后面是“地”就作状语，否则作表语。这是论文第 6 节“消歧”里提出的做法。</li>
+    <li><strong>连续形容词（加分项）：</strong>第 i 个表语形容词放进第 i 个脑区 ADJ、ADJ2、ADJ3、ADJ4，对应论文第 6 节的 COMP1…COMPm 方案。</li>
+    <li><strong>数量词：</strong>“一颗”这类数量词相当于英文的限定词 DET，单设一个 QUANT 脑区。</li>
+  </ol>
+  <p>你们的项目目录 <code>任务二_中文依赖解析器/源代码/</code> 里已经是完整可运行的代码，<code>pip install -r requirements.txt</code> 后运行 <code>python main.py</code> 即可。第 10 节逐个文件说明。</p>
+</section>
+
+<section id="original">
+  <h2>2 先读懂原版解析器</h2>
+  <p>原版代码在 <code>parser.py</code>（解析器）和 <code>brain.py</code>（神经集模拟器）中。迁移只需要真正搞懂 <code>parser.py</code> 里的这几段 <span class="tag source">源码</span>。</p>
+
+  <h3>2.1 一句话是怎么被解析的</h3>
+  <p><code>parseHelper()</code> 对句子里的每个词依次做下面五件事，对应论文的算法 2：</p>
+  <ol>
+    <li><code>activateWord(LEX, word)</code>：在 LEX 中点亮这个词预设的神经集，并固定住。LEX 里第 i 个词占第 <code>[20i, 20i+20)</code> 号神经元（<code>LEX_k = 20</code>）。</li>
+    <li>执行这个词的 <code>PRE_RULES</code>：一串 inhibit / disinhibit 命令，用来打开或关闭脑区和纤维。</li>
+    <li>按当前开关状态算出投影图 <code>getProjectMap()</code>。LEX 要投影进去的脑区先清空旧神经集；其他已有神经集、要参与投影的脑区则固定不变。</li>
+    <li>连续投影 20 轮（<code>parse_project()</code>），即 project*。每轮都重新计算投影图，并把发生过的投影记进 <code>activated_fibers</code>。</li>
+    <li>执行这个词的 <code>POST_RULES</code>，为下一个词准备好开关状态。</li>
+  </ol>
+  <p>所有词处理完以后，关闭可塑性，从 VERB 开始读出依赖。</p>
+
+  <h3>2.2 抑制状态是“集合”，不是开关</h3>
+  <p>每个脑区、每条纤维都有一个<strong>抑制因子集合</strong>（<code>area_states</code>、<code>fiber_states</code>），集合为空才算打开。<code>inhibit(X, i)</code> 往集合里加入 i，<code>disinhibit(X, i)</code> 从集合里删掉 i。初始时所有脑区和纤维都含 0 号因子；只有 LEX、SUBJ、VERB 一开始就被打开。</p>
+  <p>为什么需要不止一种因子？以 ADVERB 为例（课件第 21 页）：</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>情况</th><th>动词之前</th><th>动词的 pre 规则 <code>disinhibit(ADVERB, 1)</code> 之后</th><th>结果</th></tr></thead>
+    <tbody>
+      <tr><td>前面有副词“愤怒地”</td><td>副词 pre 删掉 0、post 加入 1：<code>{1}</code></td><td><code>{}</code>，打开</td><td>动词与副词建立联系 ✓</td></tr>
+      <tr><td>前面没有副词</td><td>初始值 <code>{0}</code></td><td><code>{0}</code>，仍然关闭</td><td>不会在 ADVERB 里凭空造出神经集 ✓</td></tr>
+    </tbody>
+  </table></div>
+  <p>如果只用 0 号因子，“我踢球”会多读出一条 <code>(踢, &lt;NON-WORD&gt;, ADVERB)</code> <span class="tag verified">实测</span>。</p>
+
+  <h3>2.3 project* 里到底谁投影给谁</h3>
+  <p><code>getProjectMap()</code> 的规则：对任意两个<strong>都已打开</strong>、且之间的<strong>纤维也打开</strong>的脑区 A、B，如果 A 里有神经集，就加上投影 A → B；同时接收方 B 自己投影给自己（循环连接）。</p>
+  <p>LEX 投影进去的脑区会被清空，于是每个词在那里形成一个全新的神经集。其他参与投影的脑区被固定，只充当输入，但赫布可塑性会加强它们与新神经集之间的<strong>双向</strong>连接。<strong>这些被加强的连接，就是依赖关系的存储方式。</strong></p>
+
+  <h3>2.4 读出：只要纤维“开过”，就一定输出依赖</h3>
+  <p>原版用的是 <code>FIBER_READOUT</code>：从 VERB 出发，只沿着“解析期间真的投影过”并且“写在读出规则里”的纤维做深度优先遍历。每走一条边 A → B，先把 A 投影回 LEX 读出头词，再把 B 投影回 LEX 读出依存词，记一条 <code>[头词, 依存词, B]</code>。</p>
+  <div class="note warn"><strong>设计规则时最重要的一条原则：</strong>原版读出没有实现论文里的 try-project，即不检查投影结果是否是稳定的神经集。所以<strong>两个本不该有依赖的脑区，在整个解析过程中都不能同时打开、且纤维也打开</strong>，哪怕只开过一次，读出时都会多出一条依赖（或者读出 <code>&lt;NON-WORD&gt;</code>）。本文第 6 节的每一条规则，都是为了守住这一点 <span class="tag source">源码</span>。</div>
+  <p><code>getWord()</code> 判断词的方法：LEX 当前的 k 个放电神经元里，有不少于 70% 落在某个词预设的神经元区间内，就认为是这个词。</p>
+
+  <h3>2.5 超参数（沿用原版默认值）</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>参数</th><th>值</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td><code>p</code></td><td>0.1</td><td>任意两个神经元之间有突触的概率</td></tr>
+      <tr><td><code>non_LEX_n</code> / <code>non_LEX_k</code></td><td>10000 / 100</td><td>普通脑区的神经元数 / 每次放电的神经元数</td></tr>
+      <tr><td><code>LEX_k</code></td><td>20</td><td>LEX 中每个词的神经集大小；LEX 总大小 = 词数 × 20</td></tr>
+      <tr><td><code>LEX_beta</code></td><td>1.0</td><td>LEX 与其他脑区之间的可塑性</td></tr>
+      <tr><td><code>interarea_beta</code> / <code>recurrent_beta</code></td><td>0.5 / 0.05</td><td>普通脑区之间 / 脑区内部循环连接的可塑性</td></tr>
+      <tr><td><code>project_rounds</code></td><td>20</td><td>每个词的 project* 投影轮数</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>2.6 迁移时会踩的坑</h3>
+  <ul>
+    <li><code>parseHelper()</code> 用 <code>sentence.split(" ")</code> 切词，中文没有空格，必须换成分词 <span class="tag source">源码</span>。</li>
+    <li><code>parse()</code> 只打印结果、不返回，无法和期望结果自动比对，需要改成返回依赖列表 <span class="tag source">源码</span>。</li>
+    <li><code>EnglishParserBrain.getWord()</code> 引用了没有定义的 <code>DET_SIZE</code>。只要某次在 DET 里读不出词，就会抛 <code>NameError</code> <span class="tag source">源码</span>。</li>
+    <li><code>parseHelper()</code> 在遍历 <code>proj_map</code> 的循环里访问 <code>proj_map[LEX]</code>，而 <code>proj_map</code> 是 defaultdict。一旦某个词的投影图不为空、LEX 却不在里面，就会在遍历中插入新键，抛 <code>RuntimeError</code> <span class="tag source">源码</span>。</li>
+    <li><code>brain.py</code> 里 <code>truncnorm.rvs(...)</code> 用的是 numpy 的全局随机数，<code>Brain(seed=0)</code> 管不到它，所以不固定全局随机数时，每次运行的结果可能不同 <span class="tag source">源码</span>。修法见第 10 节第 1 步。</li>
+    <li><code>import pptree</code> 需要额外安装，但 <code>FIBER_READOUT</code> 模式根本用不到它 <span class="tag source">源码</span>。</li>
+  </ul>
+</section>
+
+<section id="requirements">
+  <h2>3 需求与输出约定</h2>
+  <p>课件第 37 页要求必须正确解析的句式，以及我们约定的期望依赖。依赖写成 <code>(头词, 依存词, 标签)</code>，标签就是依存词所在的脑区名，和原版、课件第 17 页的格式一致。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>句式</th><th>例句</th><th>期望依赖</th></tr></thead>
+    <tbody>
+      <tr><td>1 主语 +（副词）+ 不及物动词</td><td>我（无可奈何地）哭了</td><td>(哭, 我, SUBJ)、(哭, 无可奈何, ADVERB)</td></tr>
+      <tr><td>2 主语 + 表语/及物动词 + 宾语</td><td>我并非人类 / 我踢球</td><td>(并非, 我, SUBJ)、(并非, 人类, OBJ)</td></tr>
+      <tr><td>3 主语 + 表语 + 形容词</td><td>你真善良</td><td>(真, 你, SUBJ)、(真, 善良, ADJ)</td></tr>
+      <tr><td>4 形容词 + 主语 + 表语/及物动词 + 宾语</td><td>愚蠢的我踢球</td><td>(踢, 我, SUBJ)、(踢, 球, OBJ)、(我, 愚蠢, ADJ)</td></tr>
+      <tr><td>5 主语 + 表语/及物动词 + 形容词 + 宾语</td><td>我并非愚蠢的人类</td><td>(并非, 我, SUBJ)、(并非, 人类, OBJ)、(人类, 愚蠢, ADJ)</td></tr>
+      <tr><td>6 形容词 + 主语 + 表语/及物动词 + 形容词 + 宾语</td><td>聪明的我并非愚蠢的人类</td><td>以上两种 ADJ 各一条</td></tr>
+      <tr><td>7 （形容词）+ 主语 +（副词）+ 及物动词 +（量词）+（形容词）+ 宾语</td><td>愚蠢的我愤怒地踢一颗硬邦邦的球</td><td>(踢, 我, SUBJ)、(踢, 球, OBJ)、(踢, 愤怒, ADVERB)、(我, 愚蠢, ADJ)、(球, 一颗, QUANT)、(球, 硬邦邦, ADJ)</td></tr>
+      <tr><td>加分 主语 + 表语 + 连续多个形容词</td><td>你真温柔善良大度</td><td>(真, 你, SUBJ)、(真, 温柔, ADJ)、(真, 善良, ADJ2)、(真, 大度, ADJ3)</td></tr>
+    </tbody>
+  </table></div>
+  <p>中文和英文相比，多出来要处理的是这些：</p>
+  <ul>
+    <li>句子没有空格，必须先分词。</li>
+    <li>有“的、地、了”这类虚词，它们不是独立的句子成分。</li>
+    <li>同一个形容词有三种用法：作定语（愚蠢<strong>的</strong>我）、作状语（愤怒<strong>地</strong>踢）、作表语（你真善良），由后面紧跟的词决定。</li>
+    <li>“真”按课件的约定当作表语（系词）处理，所以和“并非、是”一样放进 VERB，作为句子的根。</li>
+    <li>有数量词“一颗”，位置和作用都像英文的 the / a。</li>
+    <li>加分项要求一个表语后面跟多个形容词。</li>
+  </ul>
+</section>
+
+<section id="architecture">
+  <h2>4 总体架构</h2>
+  <div class="pipeline" role="list" aria-label="处理流程">
+    <div class="step" role="listitem"><b>句子</b><span>愚蠢的我踢球</span></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="step" role="listitem"><b>分词</b><span>jieba + 词汇表：愚蠢/的/我/踢/球</span></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="step" role="listitem"><b>动作选择</b><span>按词性和后一个词，给每个词挑 pre/post 规则</span></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="step" role="listitem"><b>逐词解析</b><span>激活 LEX → pre → project* → post</span></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="step" role="listitem"><b>读出</b><span>从 VERB 深度优先，得到依赖列表</span></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="step" role="listitem"><b>比对并打印</b><span>与期望依赖比较，统计通过数</span></div>
+  </div>
+  <p>代码按“与语言无关的核心”和“中文语法描述”分开，这正是论文第 6 节 UParser 的思路：同一个解析器，换一份语言描述就能解析另一门语言。建议的文件划分 <span class="tag advice">建议</span>：</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>文件</th><th>内容</th><th>来源</th></tr></thead>
+    <tbody>
+      <tr><td class="nowrap"><code>brain.py</code></td><td>集合演算模拟器：脑区、突触、k-cap、赫布可塑性</td><td>原版复制，改了一行</td></tr>
+      <tr><td class="nowrap"><code>parser_brain.py</code></td><td>通用解析核心：抑制状态、project*、算法 2 主循环、算法 3 读出、getWord</td><td>由原版 <code>parser.py</code> 整理</td></tr>
+      <tr><td class="nowrap"><code>chinese_parser.py</code></td><td>中文语法：脑区、词汇表、各词性的 pre/post 规则、读出规则、分词、动作选择、<code>parse()</code></td><td>新写</td></tr>
+      <tr><td class="nowrap"><code>test_cases.py</code></td><td>所有测试句和期望依赖</td><td>新写</td></tr>
+      <tr><td class="nowrap"><code>main.py</code></td><td>一键运行：解析全部用例、打印结果、统计通过数</td><td>新写</td></tr>
+      <tr><td class="nowrap"><code>requirements.txt</code></td><td><code>numpy</code>、<code>scipy</code>、<code>jieba</code></td><td>新写</td></tr>
+      <tr><td class="nowrap"><code>README.md</code></td><td>运行方法和文件说明</td><td>新写</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="areas">
+  <h2>5 脑区与读出规则</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>脑区</th><th>放什么</th><th>初始状态</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><code>LEX</code></td><td>每个词预设的神经集，含“的、地、了”</td><td>打开</td><td>显式模拟，大小 = 词数 × 20</td></tr>
+      <tr><td><code>VERB</code></td><td>谓语：及物动词、不及物动词、系词（并非 / 是 / 真）</td><td>打开</td><td>读出的根</td></tr>
+      <tr><td><code>SUBJ</code></td><td>主语名词或代词</td><td>打开</td><td>动词出现后被抑制</td></tr>
+      <tr><td><code>OBJ</code></td><td>宾语名词</td><td>抑制</td><td>由及物动词或系词的 post 规则打开</td></tr>
+      <tr><td><code>ADJ</code></td><td>定语形容词，或第 1 个表语形容词</td><td>抑制</td><td>和英文一样，定语与表语共用一个脑区</td></tr>
+      <tr><td><code>ADJ2</code> ~ <code>ADJ4</code></td><td>第 2~4 个表语形容词</td><td>抑制</td><td>加分项专用</td></tr>
+      <tr><td><code>ADVERB</code></td><td>“X地”形式的状语</td><td>抑制</td><td>用 0、1 两种抑制因子</td></tr>
+      <tr><td><code>QUANT</code></td><td>数量词：一颗、一只、一本</td><td>抑制</td><td>相当于英文的 DET</td></tr>
+    </tbody>
+  </table></div>
+  <p>读出规则就是一棵树，读出时只沿这些边走（还要求这条纤维在解析中真的投影过）：</p>
+  <ul class="tree" aria-label="读出规则树">
+    <li><span class="area">VERB</span> <span class="why">谓语，根</span>
+      <ul>
+        <li><span class="area">SUBJ</span> <span class="why">主语</span>
+          <ul>
+            <li><span class="area">QUANT</span> <span class="why">修饰主语的数量词</span></li>
+            <li><span class="area">ADJ</span> <span class="why">修饰主语的定语</span></li>
+          </ul>
+        </li>
+        <li><span class="area">OBJ</span> <span class="why">宾语</span>
+          <ul>
+            <li><span class="area">QUANT</span> <span class="why">修饰宾语的数量词</span></li>
+            <li><span class="area">ADJ</span> <span class="why">修饰宾语的定语</span></li>
+          </ul>
+        </li>
+        <li><span class="area">ADVERB</span> <span class="why">状语</span></li>
+        <li><span class="area">ADJ</span>、<span class="area">ADJ2</span>、<span class="area">ADJ3</span>、<span class="area">ADJ4</span> <span class="why">第 1~4 个表语形容词</span></li>
+      </ul>
+    </li>
+  </ul>
+  <p>ADJ 在树里出现了三次，这没有问题：读出到 SUBJ 时，SUBJ 当前的神经集是“我”，从它投影到 ADJ 得到的是修饰“我”的那个形容词；读到 OBJ、VERB 时同理。和英文版的 “big cats are bad” 是同一个道理 <span class="tag verified">实测</span>（“聪明的我真善良”解析正确）。</p>
+</section>
+
+<section id="rules">
+  <h2>6 词性规则（核心）</h2>
+  <p>记号：<span class="chip dis">dis (A,B) 0</span> 表示 <code>disinhibit</code> 纤维 A–B 的 0 号因子，<span class="chip inh">inh B 0</span> 表示 <code>inhibit</code> 脑区 B 的 0 号因子。绿色为去抑制、红色为抑制，与论文图 2 的配色一致。每张卡片最后一行是消融实验：去掉这个设计以后，代码实际输出了什么。</p>
+
+  <div class="rule-card">
+    <h3>名词 / 代词</h3>
+    <div class="words">我、你、他、人类、球、书、小猫、狗、猫、老师……</div>
+    <div class="rules">
+      <div><span class="phase">pre：打开名词可能用到的所有纤维</span><div class="chips">
+        <span class="chip dis">dis (LEX,SUBJ) 0</span><span class="chip dis">dis (LEX,OBJ) 0</span><span class="chip dis">dis (ADJ,SUBJ) 0</span><span class="chip dis">dis (ADJ,OBJ) 0</span><span class="chip dis">dis (QUANT,SUBJ) 0</span><span class="chip dis">dis (QUANT,OBJ) 0</span><span class="chip dis">dis (VERB,OBJ) 0</span>
+      </div></div>
+      <div><span class="phase">post：全部关回去，并抑制修饰语脑区</span><div class="chips">
+        <span class="chip inh">inh ADJ 0</span><span class="chip inh">inh QUANT 0</span><span class="chip inh">inh (LEX,SUBJ) 0</span><span class="chip inh">inh (LEX,OBJ) 0</span><span class="chip inh">inh (ADJ,SUBJ) 0</span><span class="chip inh">inh (ADJ,OBJ) 0</span><span class="chip inh">inh (QUANT,SUBJ) 0</span><span class="chip inh">inh (QUANT,OBJ) 0</span><span class="chip inh">inh (VERB,OBJ) 0</span>
+      </div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>名词既可能作主语也可能作宾语，pre 把 LEX 到 SUBJ、OBJ 的纤维都打开，最后进哪一个由<strong>脑区</strong>的开关决定：动词之前 SUBJ 开、OBJ 关；动词之后 SUBJ 关、OBJ 开。中文是主谓宾语序，这一点与英文一样。修饰语（ADJ、QUANT）这时已经有神经集，纤维一开，就和名词建立了联系。</dd>
+      <dt>关键点</dt><dd>post 里的 <code>inh ADJ 0</code>：修饰主语的形容词用完就关掉，否则它会在宾语出现时再一次投影进 OBJ。</dd>
+      <dt>去掉会怎样</dt><dd>不抑制 ADJ 时，“愚蠢的我踢球”多出 <code>(球, 愚蠢, ADJ)</code> <span class="tag verified">实测</span>。</dd>
+    </dl>
+  </div>
+
+  <div class="rule-card">
+    <h3>及物动词</h3>
+    <div class="words">踢、看、吃、追、喜欢</div>
+    <div class="rules">
+      <div><span class="phase">pre</span><div class="chips">
+        <span class="chip dis">dis (LEX,VERB) 0</span><span class="chip dis">dis (VERB,SUBJ) 0</span><span class="chip dis">dis (VERB,ADVERB) 0</span><span class="chip dis">dis ADVERB 1</span>
+      </div></div>
+      <div><span class="phase">post</span><div class="chips">
+        <span class="chip inh">inh (LEX,VERB) 0</span><span class="chip dis">dis OBJ 0</span><span class="chip inh">inh SUBJ 0</span><span class="chip inh">inh ADVERB 0</span>
+      </div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>在 VERB 里形成动词的神经集，同时与 SUBJ 中的主语、ADVERB 中的状语（如果前面有）建立双向联系。post 打开 OBJ，预备接下来必然出现的宾语；关掉 SUBJ 和 ADVERB，以后的名词就不会再被当成主语。</dd>
+      <dt>关键点</dt><dd><code>dis ADVERB 1</code> 只删 1 号因子，配合状语 post 里的 <code>inh ADVERB 1</code>，实现“前面有状语才打开 ADVERB”，见 2.2 节。</dd>
+      <dt>去掉会怎样</dt><dd>改成只用 0 号因子时，“我踢球”多出 <code>(踢, &lt;NON-WORD&gt;, ADVERB)</code> <span class="tag verified">实测</span>。</dd>
+    </dl>
+  </div>
+
+  <div class="rule-card">
+    <h3>不及物动词</h3>
+    <div class="words">笑、哭</div>
+    <div class="rules">
+      <div><span class="phase">pre：与及物动词相同</span><div class="chips">
+        <span class="chip dis">dis (LEX,VERB) 0</span><span class="chip dis">dis (VERB,SUBJ) 0</span><span class="chip dis">dis (VERB,ADVERB) 0</span><span class="chip dis">dis ADVERB 1</span>
+      </div></div>
+      <div><span class="phase">post：不打开 OBJ</span><div class="chips">
+        <span class="chip inh">inh (LEX,VERB) 0</span><span class="chip inh">inh SUBJ 0</span><span class="chip inh">inh ADVERB 0</span>
+      </div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>不及物动词没有宾语，所以 OBJ 保持关闭。这样“狗哭了猫”里的“猫”无处可去，这正是论文里的“空投影错误”，见第 13 节。</dd>
+    </dl>
+  </div>
+
+  <div class="rule-card">
+    <h3>系词（课件中的“表语”）</h3>
+    <div class="words">并非、是、真</div>
+    <div class="rules">
+      <div><span class="phase">pre</span><div class="chips">
+        <span class="chip dis">dis (LEX,VERB) 0</span><span class="chip dis">dis (VERB,SUBJ) 0</span>
+      </div></div>
+      <div><span class="phase">post</span><div class="chips">
+        <span class="chip inh">inh (LEX,VERB) 0</span><span class="chip dis">dis OBJ 0</span><span class="chip inh">inh SUBJ 0</span>
+      </div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>“我并非人类”和“我踢球”结构相同，系词后面可以接名词，所以 post 同样打开 OBJ。和及物动词的区别是不接状语。后面接表语形容词的情况，交给表语形容词自己打开它与 VERB 之间的纤维（见下文），系词不必预先打开。</dd>
+      <dt>和英文版的区别</dt><dd>英文版系词的 post 里有 <code>dis (ADJ,VERB) 0</code>。中文不能这样做：如果系词预先打开 ADJ–VERB，“我并非愚蠢的人类”里的“愚蠢”就会被错连到“并非”上，多出 <code>(并非, 愚蠢, ADJ)</code> <span class="tag verified">实测</span>。</dd>
+    </dl>
+  </div>
+
+  <div class="rule-card">
+    <h3>定语形容词（后面紧跟“的”）</h3>
+    <div class="words">愚蠢的、硬邦邦的、聪明的、可爱的……</div>
+    <div class="rules">
+      <div><span class="phase">pre</span><div class="chips">
+        <span class="chip dis">dis ADJ 0</span><span class="chip dis">dis (LEX,ADJ) 0</span>
+      </div></div>
+      <div><span class="phase">post</span><div class="chips">
+        <span class="chip inh">inh (LEX,ADJ) 0</span>
+      </div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>只在 ADJ 里形成形容词的神经集，不与任何其他脑区相连；等后面的名词出现，名词的 pre 打开 ADJ–SUBJ 或 ADJ–OBJ，联系才建立起来。ADJ 脑区保持打开，就是为了让名词能用上它。</dd>
+      <dt>去掉会怎样</dt><dd>如果不看后面的“的”、一律当表语处理，“我并非愚蠢的人类”会多出 <code>(并非, 愚蠢, ADJ)</code> <span class="tag verified">实测</span>。</dd>
+    </dl>
+  </div>
+
+  <div class="rule-card">
+    <h3>状语（后面紧跟“地”）</h3>
+    <div class="words">愤怒地、无可奈何地、开心地</div>
+    <div class="rules">
+      <div><span class="phase">pre</span><div class="chips">
+        <span class="chip dis">dis ADVERB 0</span><span class="chip dis">dis (LEX,ADVERB) 0</span>
+      </div></div>
+      <div><span class="phase">post</span><div class="chips">
+        <span class="chip inh">inh (LEX,ADVERB) 0</span><span class="chip inh">inh ADVERB 1</span>
+      </div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>和英文副词的规则完全相同。中文的状语只出现在动词之前，正好对应英文 “the cat gently meowed” 的情形。post 用 1 号因子暂时关掉 ADVERB，等动词来再打开。</dd>
+    </dl>
+  </div>
+
+  <div class="rule-card">
+    <h3>表语形容词（不跟“的 / 地”）</h3>
+    <div class="words">你真<strong>善良</strong>；你真<strong>温柔 善良 大度</strong>（第 i 个放进第 i 个槽位 S = ADJ / ADJ2 / ADJ3 / ADJ4）</div>
+    <div class="rules">
+      <div><span class="phase">pre（S 为本词的槽位）</span><div class="chips">
+        <span class="chip dis">dis S 0</span><span class="chip dis">dis (LEX,S) 0</span><span class="chip dis">dis (VERB,S) 0</span>
+      </div></div>
+      <div><span class="phase">post</span><div class="chips">
+        <span class="chip inh">inh (LEX,S) 0</span><span class="chip inh">inh (VERB,S) 0</span>
+      </div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>表语形容词要直接挂在谓语（VERB 里的“真”）上，所以 pre 自己打开 VERB–S，post 立刻关上，不影响下一个词。连续多个表语形容词时，每个占一个新槽位，互不覆盖。</dd>
+      <dt>去掉会怎样</dt><dd>三个表语形容词都放进 ADJ 时，“你真温柔善良大度”只读出 <code>(真, 你, SUBJ)</code> 和 <code>(真, &lt;NON-WORD&gt;, ADJ)</code>：三个神经集叠在同一个脑区，读不出任何一个词 <span class="tag verified">实测</span>。这就是论文第 6 节说的 “big bad” 问题。</dd>
+    </dl>
+  </div>
+
+  <div class="rule-card">
+    <h3>数量词</h3>
+    <div class="words">一颗、一只、一本</div>
+    <div class="rules">
+      <div><span class="phase">pre</span><div class="chips">
+        <span class="chip dis">dis QUANT 0</span><span class="chip dis">dis (LEX,QUANT) 0</span>
+      </div></div>
+      <div><span class="phase">post</span><div class="chips">
+        <span class="chip inh">inh (LEX,QUANT) 0</span>
+      </div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>与英文 DET 的规则相同：先在 QUANT 里形成神经集，等名词出现时，由名词的 pre 打开 QUANT–SUBJ 或 QUANT–OBJ 建立联系。主语前的数量词（“一只猫追狗”）也能正确解析 <span class="tag verified">实测</span>。</dd>
+    </dl>
+  </div>
+
+  <div class="rule-card">
+    <h3>助词</h3>
+    <div class="words">的、地、了</div>
+    <div class="rules">
+      <div><span class="phase">pre</span><div class="chips"><span class="chip none">（空）</span></div></div>
+      <div><span class="phase">post</span><div class="chips"><span class="chip none">（空）</span></div></div>
+    </div>
+    <dl>
+      <dt>为什么</dt><dd>它们的作用在“动作选择”这一步已经用完了（决定前一个形容词的用法），本身不构成依赖。助词照常在 LEX 中激活，但没有打开任何纤维，project* 什么也不投影。轨迹里每个助词那一步的投影都是“无” <span class="tag verified">实测</span>。这样主循环不需要为助词写任何特殊分支。</dd>
+    </dl>
+  </div>
+</section>
+
+<section id="selection">
+  <h2>7 动作选择：一个形容词，三种用法</h2>
+  <p>原版给每个词固定一组规则（<code>LEXEME_DICT[word]</code>）。中文形容词的用法取决于后一个词，所以改成：<strong>词汇表只记词性，解析前再按上下文为每个词选出动作</strong>。论文第 6 节“消歧”提出的正是这种做法：一个词可以有多个动作集 α¹、α²……，根据前后几个词来选。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>词</th><th>后一个词</th><th>选中的动作</th><th>例子</th></tr></thead>
+    <tbody>
+      <tr><td>形容词</td><td>的</td><td>定语形容词</td><td>愤怒<strong>的</strong>我</td></tr>
+      <tr><td>形容词</td><td>地</td><td>状语</td><td>愤怒<strong>地</strong>踢</td></tr>
+      <tr><td>形容词</td><td>其他 / 句末</td><td>表语形容词，槽位 = 这是本句第几个表语形容词</td><td>你真愤怒；你真温柔善良大度</td></tr>
+      <tr><td>其他词性</td><td>任意</td><td>该词性固定的动作</td><td>踢 → 及物动词</td></tr>
+    </tbody>
+  </table></div>
+  <h3>为什么槽位要靠“数第几个”，不能靠抑制规则</h3>
+  <p>inhibit / disinhibit 都是对集合的<strong>幂等</strong>操作：同一组命令执行一次和执行三次，得到的状态完全一样。所以无论第几个表语形容词，只要它们执行的是同一个动作，之后的抑制状态就分不出第几个，也就没法自动换到下一个脑区。只能在选动作时按出现顺序数出槽位：第 1 个用 ADJ，第 2 个用 ADJ2……</p>
+  <p>论文的 COMP1…COMPm 方案同样需要区分“这是第二个形容词”。槽位数 m 有上限，论文认为这恰好能模拟人处理复杂结构时的认知极限（建议 m ≈ 7）；我们用 4 个，已经够加分项用了。</p>
+</section>
+
+<section id="segmentation">
+  <h2>8 分词</h2>
+  <p>直接用 jieba 的默认词典会切错，切错的词不在词汇表里，解析无法进行 <span class="tag verified">实测</span>：</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>句子</th><th>jieba 默认词典</th><th>加入词汇表并给高词频之后</th></tr></thead>
+    <tbody>
+      <tr><td>我踢球</td><td>我 / <strong>踢球</strong></td><td>我 / 踢 / 球</td></tr>
+      <tr><td>我看书</td><td>我 / <strong>看书</strong></td><td>我 / 看 / 书</td></tr>
+      <tr><td>我踢硬邦邦的球</td><td>我 / 踢 / <strong>硬邦邦的</strong> / 球</td><td>我 / 踢 / 硬邦邦 / 的 / 球</td></tr>
+    </tbody>
+  </table></div>
+  <p>做法：新建一个独立的 <code>jieba.Tokenizer()</code>，避免改动全局的 jieba；把词汇表里每个词用很高的词频（如 1,000,000）加进去，jieba 就会优先切出词汇表里的词。切完后检查每个词都在词汇表里，否则直接报错，并告诉用户缺了哪个词。<code>HMM=False</code> 关掉对未登录词的猜测。<code>jieba.setLogLevel(logging.WARNING)</code> 可以去掉启动时打印的 “Building prefix dict…”。</p>
+</section>
+
+<section id="walkthrough">
+  <h2>9 逐词走一遍</h2>
+  <p>对“愚蠢的我愤怒地踢一颗硬邦邦的球”的真实执行轨迹 <span class="tag verified">实测</span>。“↔”表示两个方向都投影过，即两个神经集之间建立了联系。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>词</th><th>选中的动作</th><th>project* 稳定时的投影</th><th>post 之后的关键变化</th></tr></thead>
+    <tbody>
+      <tr><td>愚蠢</td><td>定语（后面是“的”）</td><td>LEX↔ADJ</td><td>LEX–ADJ 关闭，ADJ 保持打开</td></tr>
+      <tr><td>的</td><td>助词</td><td>无</td><td>无</td></tr>
+      <tr><td>我</td><td>名词</td><td>LEX↔SUBJ，ADJ↔SUBJ</td><td>ADJ 被抑制，名词相关纤维全部关闭</td></tr>
+      <tr><td>愤怒</td><td>状语（后面是“地”）</td><td>LEX↔ADVERB</td><td>ADVERB 因子变为 <code>{1}</code>，留给动词</td></tr>
+      <tr><td>地</td><td>助词</td><td>无</td><td>无</td></tr>
+      <tr><td>踢</td><td>及物动词</td><td>LEX↔VERB，SUBJ↔VERB，ADVERB↔VERB</td><td>OBJ 打开；SUBJ、ADVERB 被抑制</td></tr>
+      <tr><td>一颗</td><td>数量词</td><td>LEX↔QUANT</td><td>QUANT 保持打开</td></tr>
+      <tr><td>硬邦邦</td><td>定语</td><td>LEX↔ADJ</td><td>ADJ 重新打开，里面换成“硬邦邦”的新神经集</td></tr>
+      <tr><td>的</td><td>助词</td><td>无</td><td>无</td></tr>
+      <tr><td>球</td><td>名词</td><td>LEX↔OBJ，ADJ↔OBJ，QUANT↔OBJ，VERB↔OBJ</td><td>ADJ、QUANT 被抑制</td></tr>
+    </tbody>
+  </table></div>
+  <p>读出时可走的边：VERB → SUBJ、OBJ、ADVERB；SUBJ → ADJ；OBJ → ADJ、QUANT。最终得到：</p>
+  <pre><code>(踢, 我, SUBJ)  (踢, 球, OBJ)  (踢, 愤怒, ADVERB)
+(我, 愚蠢, ADJ)  (球, 一颗, QUANT)  (球, 硬邦邦, ADJ)</code></pre>
+  <p>注意“愚蠢”和“硬邦邦”先后用了同一个 ADJ 脑区。读出时从 SUBJ（“我”）投影到 ADJ 得到“愚蠢”，从 OBJ（“球”）投影到 ADJ 得到“硬邦邦”，因为解析时这两对神经集之间分别被赫布可塑性加强过。</p>
+  <p>“你真温柔善良大度”的轨迹：“温柔、善良、大度”三步分别出现 VERB↔ADJ、VERB↔ADJ2、VERB↔ADJ3，读出得到 <code>(真, 温柔, ADJ)</code>、<code>(真, 善良, ADJ2)</code>、<code>(真, 大度, ADJ3)</code> <span class="tag verified">实测</span>。</p>
+</section>
+
+<section id="implementation">
+  <h2>10 实现步骤</h2>
+  <ol class="steps">
+    <li><div>
+      <h3>准备环境和 brain.py</h3>
+      <p>Python 3.9 以上，<code>pip install numpy scipy jieba</code>。从 GitHub 仓库 dmitropolsky/assemblies 复制 <code>brain.py</code>，不需要修改就能用。</p>
+      <p>原版 <code>brain.py</code> 第 414 行的 <code>truncnorm.rvs(...)</code> 用的是 numpy 的全局随机数，<code>Brain(seed=…)</code> 管不到它，所以每次运行结果可能不同。源代码里已给它加上 <code>random_state=rng</code>，结果完全由种子决定：换两种 Python 哈希种子各跑一遍，36 句全部正确，输出逐字相同 <span class="tag verified">实测</span>。这是对 <code>brain.py</code> 唯一的改动。</p>
+      <div class="code-title">brain.py 第 414 行（已修改）</div>
+<pre><code>potential_new_winner_inputs = (mu + truncnorm.rvs(a, np.inf, scale=std, size=target_area.k, random_state=rng)).round(0)</code></pre>
+    </div></li>
+
+    <li><div>
+      <h3>parser_brain.py：通用核心</h3>
+      <p>下表是它和原版 <code>parser.py</code> 的对应关系，写报告的“修改/重构思路”时可以直接参考 <span class="tag source">源码</span>：</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>原版 parser.py</th><th>parser_brain.py</th><th>改了什么</th></tr></thead>
+        <tbody>
+          <tr><td><code>ParserBrain</code> + <code>EnglishParserBrain</code> / <code>RussianParserBrain</code> 的构造函数</td><td><code>ParserBrain(language, seed)</code></td><td>语言描述作为参数传入；去掉两个子类里重复的建脑区、设可塑性代码</td></tr>
+          <tr><td><code>fiber_states[a][b]</code>，双向各存一份</td><td><code>fiber_inhibitors[frozenset((a, b))]</code></td><td>一条纤维只存一份状态</td></tr>
+          <tr><td><code>applyRule</code> / <code>applyFiberRule</code> / <code>applyAreaRule</code></td><td><code>_apply_rule</code></td><td>合并为一个</td></tr>
+          <tr><td><code>getProjectMap</code></td><td><code>_project_map</code></td><td>逻辑不变；显式跳过脑区与自身配对</td></tr>
+          <tr><td><code>parseHelper</code> 中的固定/清空逻辑 + 20 轮 <code>parse_project</code></td><td><code>_strong_project</code></td><td>即 project*；先取出 LEX 的投影目标，避免遍历时修改字典</td></tr>
+          <tr><td><code>parseHelper</code> 的逐词循环</td><td><code>parse(words, actions)</code></td><td>词和动作由语言前端给出；最后返回依赖列表</td></tr>
+          <tr><td><code>read_out</code> 内部函数（FIBER_READOUT）</td><td><code>_read_out</code> / <code>_read_out_area</code></td><td>返回而不是打印；LEX 单独处理，读出规则只列子脑区</td></tr>
+          <tr><td><code>getWord</code>（及英文版引用 <code>DET_SIZE</code> 的分支）</td><td><code>_get_word</code></td><td>读不出词时返回 <code>&lt;NON-WORD&gt;</code></td></tr>
+          <tr><td><code>ParserDebugger</code>、<code>ReadoutMethod</code>、<code>potentiate_word_in_LEX</code>、<code>pptree</code></td><td>删除</td><td>本任务用不到</td></tr>
+        </tbody>
+      </table></div>
+      <p>对外只需要两样东西：<code>Language(areas, initial_areas, vocabulary, readout_rules, root_area)</code> 描述一门语言；<code>ParserBrain(language).parse(words, actions)</code> 返回 <code>Dependency(head, dependent, label)</code> 列表。注意每个句子都要新建一个 <code>ParserBrain</code>，否则上一句的连接会残留。</p>
+    </div></li>
+
+    <li><div>
+      <h3>chinese_parser.py：中文语法</h3>
+      <p>按下面的顺序写：常量 → 词汇表 → 各词性的动作 → 语言描述 → 分词 → 动作选择 → <code>parse()</code>。以下代码与 <code>源代码/chinese_parser.py</code> 完全一致。</p>
+      <div class="code-title">chinese_parser.py（一）脑区、词性、词汇表</div>
+<pre><code>"""中文语法描述：脑区、词汇表、词性规则（动作）、读出规则，以及分词与动作选择。"""
+import logging
+
+import jieba
+
+from parser_brain import LEX, INHIBIT, DISINHIBIT, AreaRule, FiberRule, Action, Language, ParserBrain
+
+SUBJ, OBJ, VERB, ADVERB, QUANT = "SUBJ", "OBJ", "VERB", "ADVERB", "QUANT"
+ADJ, ADJ2, ADJ3, ADJ4 = "ADJ", "ADJ2", "ADJ3", "ADJ4"
+# 连续的表语形容词依次放进这些脑区（论文第 6 节 COMP1..COMPm 的做法）
+PREDICATIVE_ADJ_AREAS = [ADJ, ADJ2, ADJ3, ADJ4]
+
+NOUN = "名词"          # 含代词
+TRANS_VERB = "及物动词"
+INTRANS_VERB = "不及物动词"
+COPULA = "系词"        # 课件中的“表语”：并非 / 是 / 真
+ADJECTIVE = "形容词"
+QUANTIFIER = "数量词"
+PARTICLE = "助词"      # 的 / 地 / 了
+
+LEXICON = {
+    "我": NOUN, "你": NOUN, "他": NOUN, "人类": NOUN, "球": NOUN, "书": NOUN,
+    "小猫": NOUN, "鱼": NOUN, "老师": NOUN, "狗": NOUN, "猫": NOUN,
+    "踢": TRANS_VERB, "看": TRANS_VERB, "吃": TRANS_VERB, "追": TRANS_VERB, "喜欢": TRANS_VERB,
+    "笑": INTRANS_VERB, "哭": INTRANS_VERB,
+    "并非": COPULA, "是": COPULA, "真": COPULA,
+    "愚蠢": ADJECTIVE, "聪明": ADJECTIVE, "善良": ADJECTIVE, "温柔": ADJECTIVE,
+    "大度": ADJECTIVE, "硬邦邦": ADJECTIVE, "愤怒": ADJECTIVE, "无可奈何": ADJECTIVE,
+    "可爱": ADJECTIVE, "开心": ADJECTIVE, "勇敢": ADJECTIVE,
+    "一颗": QUANTIFIER, "一只": QUANTIFIER, "一本": QUANTIFIER,
+    "的": PARTICLE, "地": PARTICLE, "了": PARTICLE,
+}</code></pre>
+      <div class="code-title">chinese_parser.py（二）各词性的动作</div>
+<pre><code>NOUN_ACTION = Action(
+    pre_rules=[
+        FiberRule(DISINHIBIT, LEX, SUBJ, 0),
+        FiberRule(DISINHIBIT, LEX, OBJ, 0),
+        FiberRule(DISINHIBIT, ADJ, SUBJ, 0),
+        FiberRule(DISINHIBIT, ADJ, OBJ, 0),
+        FiberRule(DISINHIBIT, QUANT, SUBJ, 0),
+        FiberRule(DISINHIBIT, QUANT, OBJ, 0),
+        FiberRule(DISINHIBIT, VERB, OBJ, 0),
+    ],
+    post_rules=[
+        # 修饰语用完即关，否则修饰主语的形容词会在宾语出现时再次投影进 OBJ
+        AreaRule(INHIBIT, ADJ, 0),
+        AreaRule(INHIBIT, QUANT, 0),
+        FiberRule(INHIBIT, LEX, SUBJ, 0),
+        FiberRule(INHIBIT, LEX, OBJ, 0),
+        FiberRule(INHIBIT, ADJ, SUBJ, 0),
+        FiberRule(INHIBIT, ADJ, OBJ, 0),
+        FiberRule(INHIBIT, QUANT, SUBJ, 0),
+        FiberRule(INHIBIT, QUANT, OBJ, 0),
+        FiberRule(INHIBIT, VERB, OBJ, 0),
+    ],
+)
+
+VERB_PRE_RULES = [
+    FiberRule(DISINHIBIT, LEX, VERB, 0),
+    FiberRule(DISINHIBIT, VERB, SUBJ, 0),
+    FiberRule(DISINHIBIT, VERB, ADVERB, 0),
+    # 只去掉 1 号因子：前面出现过状语时 ADVERB 才会因此打开
+    AreaRule(DISINHIBIT, ADVERB, 1),
+]
+
+TRANS_VERB_ACTION = Action(
+    pre_rules=VERB_PRE_RULES,
+    post_rules=[
+        FiberRule(INHIBIT, LEX, VERB, 0),
+        AreaRule(DISINHIBIT, OBJ, 0),
+        AreaRule(INHIBIT, SUBJ, 0),
+        AreaRule(INHIBIT, ADVERB, 0),
+    ],
+)
+
+INTRANS_VERB_ACTION = Action(
+    pre_rules=VERB_PRE_RULES,
+    post_rules=[
+        FiberRule(INHIBIT, LEX, VERB, 0),
+        AreaRule(INHIBIT, SUBJ, 0),
+        AreaRule(INHIBIT, ADVERB, 0),
+    ],
+)
+
+# 不像英文系词那样预先打开 ADJ–VERB，否则“我并非愚蠢的人类”中的“愚蠢”会连到“并非”上
+COPULA_ACTION = Action(
+    pre_rules=[
+        FiberRule(DISINHIBIT, LEX, VERB, 0),
+        FiberRule(DISINHIBIT, VERB, SUBJ, 0),
+    ],
+    post_rules=[
+        FiberRule(INHIBIT, LEX, VERB, 0),
+        AreaRule(DISINHIBIT, OBJ, 0),
+        AreaRule(INHIBIT, SUBJ, 0),
+    ],
+)
+
+ATTRIBUTIVE_ADJ_ACTION = Action(
+    pre_rules=[AreaRule(DISINHIBIT, ADJ, 0), FiberRule(DISINHIBIT, LEX, ADJ, 0)],
+    post_rules=[FiberRule(INHIBIT, LEX, ADJ, 0)],
+)
+
+ADVERBIAL_ACTION = Action(
+    pre_rules=[AreaRule(DISINHIBIT, ADVERB, 0), FiberRule(DISINHIBIT, LEX, ADVERB, 0)],
+    # 用 1 号因子暂时关闭 ADVERB，等动词的 pre 规则再打开
+    post_rules=[FiberRule(INHIBIT, LEX, ADVERB, 0), AreaRule(INHIBIT, ADVERB, 1)],
+)
+
+QUANTIFIER_ACTION = Action(
+    pre_rules=[AreaRule(DISINHIBIT, QUANT, 0), FiberRule(DISINHIBIT, LEX, QUANT, 0)],
+    post_rules=[FiberRule(INHIBIT, LEX, QUANT, 0)],
+)
+
+# 助词只用于选择前一个形容词的动作，本身不打开任何纤维
+PARTICLE_ACTION = Action(pre_rules=[], post_rules=[])
+
+
+def predicative_adjective_action(area):
+    return Action(
+        pre_rules=[
+            AreaRule(DISINHIBIT, area, 0),
+            FiberRule(DISINHIBIT, LEX, area, 0),
+            FiberRule(DISINHIBIT, VERB, area, 0),
+        ],
+        post_rules=[
+            FiberRule(INHIBIT, LEX, area, 0),
+            FiberRule(INHIBIT, VERB, area, 0),
+        ],
+    )
+
+
+CATEGORY_ACTIONS = {
+    NOUN: NOUN_ACTION,
+    TRANS_VERB: TRANS_VERB_ACTION,
+    INTRANS_VERB: INTRANS_VERB_ACTION,
+    COPULA: COPULA_ACTION,
+    QUANTIFIER: QUANTIFIER_ACTION,
+    PARTICLE: PARTICLE_ACTION,
+}</code></pre>
+      <div class="code-title">chinese_parser.py（三）语言描述、分词、动作选择、parse()</div>
+<pre><code>CHINESE = Language(
+    areas=[SUBJ, OBJ, VERB, ADJ, ADJ2, ADJ3, ADJ4, ADVERB, QUANT],
+    initial_areas=[LEX, SUBJ, VERB],
+    vocabulary=list(LEXICON),
+    readout_rules={
+        VERB: [SUBJ, OBJ, ADVERB, ADJ, ADJ2, ADJ3, ADJ4],
+        SUBJ: [QUANT, ADJ],
+        OBJ: [QUANT, ADJ],
+    },
+    root_area=VERB,
+)
+
+# 词汇表里的词给很高的词频，让 jieba 优先切出它们（例如把“踢球”切成“踢 / 球”）
+LEXICON_WORD_FREQ = 1_000_000
+
+jieba.setLogLevel(logging.WARNING)
+_tokenizer = jieba.Tokenizer()
+for _word in LEXICON:
+    _tokenizer.add_word(_word, freq=LEXICON_WORD_FREQ)
+
+
+def segment(sentence):
+    words = _tokenizer.lcut(sentence, HMM=False)
+    unknown_words = [word for word in words if word not in LEXICON]
+    if unknown_words:
+        raise ValueError(f"词汇表中没有这些词：{unknown_words}")
+    return words
+
+
+def choose_actions(words):
+    """形容词的动作由紧跟其后的助词决定；连续的表语形容词按出现顺序放进不同脑区。"""
+    actions = []
+    predicative_count = 0
+    for position, word in enumerate(words):
+        category = LEXICON[word]
+        if category != ADJECTIVE:
+            actions.append(CATEGORY_ACTIONS[category])
+            continue
+
+        next_word = words[position + 1] if position + 1 &lt; len(words) else None
+        if next_word == "的":
+            actions.append(ATTRIBUTIVE_ADJ_ACTION)
+        elif next_word == "地":
+            actions.append(ADVERBIAL_ACTION)
+        else:
+            # 抑制/去抑制是幂等的集合操作，无法区分第几个表语形容词，只能在这里按顺序分配脑区
+            if predicative_count == len(PREDICATIVE_ADJ_AREAS):
+                raise ValueError(f"最多支持 {len(PREDICATIVE_ADJ_AREAS)} 个连续的表语形容词")
+            actions.append(predicative_adjective_action(PREDICATIVE_ADJ_AREAS[predicative_count]))
+            predicative_count += 1
+    return actions
+
+
+def parse(sentence, seed=0):
+    """每句话新建一个 ParserBrain，避免上一句留下的连接影响本句。"""
+    words = segment(sentence)
+    brain = ParserBrain(CHINESE, seed=seed)
+    return words, brain.parse(words, choose_actions(words))</code></pre>
+    </div></li>
+
+    <li><div>
+      <h3>test_cases.py：测试用例</h3>
+      <p>每个用例包含句式编号、句子和期望依赖。期望依赖必须手写，不能从解析器的输出里抄。句式 7 有 4 个可选成分，用 <code>itertools.product</code> 生成全部 16 种组合，期望依赖按成分逐条拼出来。以下为完整文件。</p>
+<pre><code>"""全部测试用例：句式编号、句子和手写的期望依赖 (头词, 依存词, 标签)，标签为依存词所在的脑区。"""
+from collections import namedtuple
+import itertools
+
+TestCase = namedtuple("TestCase", ["pattern", "sentence", "expected"])
+
+TEST_CASES = [
+    # 句式 1：主语 +（副词）+ 不及物动词
+    TestCase("句式 1", "我无可奈何地哭了", [("哭", "我", "SUBJ"), ("哭", "无可奈何", "ADVERB")]),
+    TestCase("句式 1", "我哭了", [("哭", "我", "SUBJ")]),
+    TestCase("句式 1", "可爱的小猫开心地笑了",
+             [("笑", "小猫", "SUBJ"), ("笑", "开心", "ADVERB"), ("小猫", "可爱", "ADJ")]),
+
+    # 句式 2：主语 + 表语/及物动词 + 宾语
+    TestCase("句式 2", "我并非人类", [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ")]),
+    TestCase("句式 2", "我踢球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ")]),
+    TestCase("句式 2", "他是老师", [("是", "他", "SUBJ"), ("是", "老师", "OBJ")]),
+    TestCase("句式 2", "我看书", [("看", "我", "SUBJ"), ("看", "书", "OBJ")]),
+    TestCase("句式 2", "我踢了球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ")]),
+
+    # 句式 3：主语 + 表语 + 形容词
+    TestCase("句式 3", "你真善良", [("真", "你", "SUBJ"), ("真", "善良", "ADJ")]),
+
+    # 句式 4：形容词 + 主语 + 表语/及物动词 + 宾语
+    TestCase("句式 4", "愚蠢的我并非人类",
+             [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("我", "愚蠢", "ADJ")]),
+    TestCase("句式 4", "愚蠢的我踢球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("我", "愚蠢", "ADJ")]),
+
+    # 句式 5：主语 + 表语/及物动词 + 形容词 + 宾语
+    TestCase("句式 5", "我并非愚蠢的人类",
+             [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("人类", "愚蠢", "ADJ")]),
+    TestCase("句式 5", "我踢硬邦邦的球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("球", "硬邦邦", "ADJ")]),
+
+    # 句式 6：形容词 + 主语 + 表语/及物动词 + 形容词 + 宾语
+    TestCase("句式 6", "聪明的我并非愚蠢的人类",
+             [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("我", "聪明", "ADJ"), ("人类", "愚蠢", "ADJ")]),
+    TestCase("句式 6", "愚蠢的我踢硬邦邦的球",
+             [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("我", "愚蠢", "ADJ"), ("球", "硬邦邦", "ADJ")]),
+]
+
+# 句式 7：（形容词）+ 主语 +（副词）+ 及物动词 +（量词）+（形容词）+ 宾语，4 个可选成分的全部 16 种组合
+for has_subj_adj, has_adverb, has_quant, has_obj_adj in itertools.product([False, True], repeat=4):
+    sentence = (
+        ("愚蠢的" if has_subj_adj else "")
+        + "我"
+        + ("愤怒地" if has_adverb else "")
+        + "踢"
+        + ("一颗" if has_quant else "")
+        + ("硬邦邦的" if has_obj_adj else "")
+        + "球"
+    )
+    expected = [("踢", "我", "SUBJ"), ("踢", "球", "OBJ")]
+    if has_subj_adj:
+        expected.append(("我", "愚蠢", "ADJ"))
+    if has_adverb:
+        expected.append(("踢", "愤怒", "ADVERB"))
+    if has_quant:
+        expected.append(("球", "一颗", "QUANT"))
+    if has_obj_adj:
+        expected.append(("球", "硬邦邦", "ADJ"))
+    TEST_CASES.append(TestCase("句式 7", sentence, expected))
+
+TEST_CASES += [
+    TestCase("句式 7", "勇敢的狗追一只猫",
+             [("追", "狗", "SUBJ"), ("追", "猫", "OBJ"), ("狗", "勇敢", "ADJ"), ("猫", "一只", "QUANT")]),
+
+    # 加分项：主语 + 表语 + 连续多个形容词，第 i 个形容词在第 i 个槽位脑区
+    TestCase("加分项", "你真温柔善良大度",
+             [("真", "你", "SUBJ"), ("真", "温柔", "ADJ"), ("真", "善良", "ADJ2"), ("真", "大度", "ADJ3")]),
+    TestCase("加分项", "你真温柔善良大度可爱",
+             [("真", "你", "SUBJ"), ("真", "温柔", "ADJ"), ("真", "善良", "ADJ2"), ("真", "大度", "ADJ3"),
+              ("真", "可爱", "ADJ4")]),
+
+    # 其他组合：定语形容词与表语形容词同在一句；量词修饰主语
+    TestCase("其他", "聪明的我真善良", [("真", "我", "SUBJ"), ("真", "善良", "ADJ"), ("我", "聪明", "ADJ")]),
+    TestCase("其他", "一只猫追狗", [("追", "猫", "SUBJ"), ("追", "狗", "OBJ"), ("猫", "一只", "QUANT")]),
+]</code></pre>
+      <p><code>Dependency</code> 是 namedtuple，可以直接和普通元组比较，所以用 <code>sorted(dependencies) == sorted(expected)</code> 判断即可，与依赖的顺序无关。句式 7 的组合里有 4 句与句式 2、4、5、6 的例句重复，保留它们是为了让 16 种组合完整列出。</p>
+    </div></li>
+
+    <li><div>
+      <h3>main.py：一键运行</h3>
+<pre><code>"""一键运行：解析全部测试用例，打印分词、依赖和是否与期望一致。"""
+from chinese_parser import parse
+from test_cases import TEST_CASES
+
+
+def main():
+    passed = 0
+    for index, case in enumerate(TEST_CASES, 1):
+        words, dependencies = parse(case.sentence)
+        # Dependency 是 namedtuple，可直接与期望的普通元组比较；依赖顺序不影响结果
+        is_correct = sorted(dependencies) == sorted(case.expected)
+        if is_correct:
+            passed += 1
+        print(f"[{index}] {case.pattern}  {case.sentence}")
+        print("    分词：" + " / ".join(words))
+        for head, dependent, label in dependencies:
+            print(f"    ({head}, {dependent}, {label})")
+        print("    结果：" + ("正确" if is_correct else f"错误，期望 {case.expected}"))
+    print(f"共 {len(TEST_CASES)} 个测试用例，正确 {passed} 个")
+
+
+if __name__ == "__main__":
+    main()</code></pre>
+      <p>运行 <code>python main.py</code>，36 个用例大约 50 秒。助教要求“傻瓜式一键运行”，所以 README 里写清了两行命令：<code>pip install -r requirements.txt</code> 和 <code>python main.py</code>。</p>
+    </div></li>
+  </ol>
+</section>
+
+<section id="debugging">
+  <h2>11 调试指南</h2>
+  <p>最有用的调试手段：在 <code>_strong_project</code> 末尾打印最后一轮的投影图，在每个词的 post 之后打印打开的脑区和纤维。第 9 节的轨迹表就是这样打出来的。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>现象</th><th>多半是因为</th><th>怎么查</th></tr></thead>
+    <tbody>
+      <tr><td>多出一条依赖</td><td>某两个脑区在不该相连的时候同时打开、纤维也开着（见 2.4 节的原则）</td><td>看这条依赖对应的纤维是在哪个词的 project* 里出现的，再检查前一个词的 post 有没有关掉它</td></tr>
+      <tr><td>依赖里出现 <code>&lt;NON-WORD&gt;</code></td><td>投影进了一个没有真实神经集的脑区，或者多个神经集叠在同一个脑区里</td><td>检查抑制因子是否用对（0 号还是 1 号），以及连续形容词有没有分到不同槽位</td></tr>
+      <tr><td>少了一条依赖</td><td>那条纤维在名词或动词出现时没有被打开，或者目标脑区被抑制了</td><td>检查 pre 规则，以及对应脑区当时的抑制集合</td></tr>
+      <tr><td><code>ValueError: 词汇表中没有这些词</code></td><td>分词切出了词汇表以外的词</td><td>把词加进 <code>LEXICON</code>；它会被自动加入 jieba</td></tr>
+      <tr><td><code>KeyError</code>：某个词</td><td>词在词汇表里，但它的词性没有对应的动作</td><td>检查 <code>CATEGORY_ACTIONS</code></td></tr>
+      <tr><td>每次运行结果不同</td><td><code>brain.py</code> 中 truncnorm 使用全局随机数</td><td>确认 <code>brain.py</code> 第 414 行带有 <code>random_state=rng</code>（见第 10 节第 1 步）</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="tests">
+  <h2>12 测试用例与稳定性</h2>
+  <p>共 36 个用例（去重后 32 个不同句子），seed 0 下全部正确 <span class="tag verified">实测</span>：</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>句式</th><th>测试句</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>我无可奈何地哭了；我哭了；可爱的小猫开心地笑了</td></tr>
+      <tr><td>2</td><td>我并非人类；我踢球；他是老师；我看书；我踢了球</td></tr>
+      <tr><td>3</td><td>你真善良</td></tr>
+      <tr><td>4</td><td>愚蠢的我并非人类；愚蠢的我踢球</td></tr>
+      <tr><td>5</td><td>我并非愚蠢的人类；我踢硬邦邦的球</td></tr>
+      <tr><td>6</td><td>聪明的我并非愚蠢的人类；愚蠢的我踢硬邦邦的球</td></tr>
+      <tr><td>7</td><td>（愚蠢的）我（愤怒地）踢（一颗）（硬邦邦的）球 的全部 16 种组合；勇敢的狗追一只猫</td></tr>
+      <tr><td>加分</td><td>你真温柔善良大度；你真温柔善良大度可爱</td></tr>
+      <tr><td>其他</td><td>聪明的我真善良；一只猫追狗</td></tr>
+    </tbody>
+  </table></div>
+  <p>稳定性：把随机种子换成 1~5（即 <code>parse(sentence, seed=…)</code>），每个种子把 36 个用例各跑一遍，180 次解析全部正确 <span class="tag verified">实测</span>。说明这套规则不依赖某一次碰巧合适的随机连接。论文也提到，动力系统原则上仍可能以很低的概率失败。</p>
+  <p>写报告时可以额外列出消融实验（第 6 节卡片里的“去掉会怎样”），用来说明每条规则为什么这样设计，这正是报告要求的“设计思路”。</p>
+</section>
+
+<section id="limits">
+  <h2>13 已知局限</h2>
+  <ul>
+    <li><strong>连续的定语形容词</strong>，如“聪明勇敢的我踢球”：“聪明”后面不是“的”，被当成了表语，结果多出一条 <code>(踢, 聪明, ADJ)</code>，并把“勇敢”连到“我”上 <span class="tag verified">实测</span>。课件没有要求这种句式。要支持的话，可以改成“往后看到第一个助词再决定”，并给定语形容词也分槽位。</li>
+    <li><strong>不合语法的句子不会报错</strong>，如“狗哭了猫”：只输出 <code>(哭, 狗, SUBJ)</code>，“猫”被悄悄丢掉了 <span class="tag verified">实测</span>。这就是论文说的“空投影错误”；如果想加分，可以检测“实词的 project* 什么也没投影”并打印警告 <span class="tag advice">建议</span>。</li>
+    <li><strong>不带“地”的副词</strong>（很、也、已经）没有对应的词性，目前不支持。</li>
+    <li><strong>表语形容词最多 4 个</strong>，超过会报错；要支持更多，就在 <code>PREDICATIVE_ADJ_AREAS</code> 里多加几个脑区。</li>
+    <li><strong>“真”按课件约定当系词</strong>。语言学上它是程度副词，报告里可以说明这是按作业要求作的处理。</li>
+  </ul>
+</section>
+
+<section id="report">
+  <h2>14 报告与分工</h2>
+  <p>课件第 38 页对实验报告的要求，以及本文中对应的素材：</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>报告要求</th><th>素材在哪</th></tr></thead>
+    <tbody>
+      <tr><td>解析器能够解析的中文句式</td><td>第 3 节表格 + 第 13 节局限</td></tr>
+      <tr><td>各个词性对应的词性规则及设计思路</td><td>第 6 节的每张卡片（规则、为什么、消融结果），第 7 节的动作选择</td></tr>
+      <tr><td>对论文源代码的修改/重构思路</td><td>第 4 节架构、第 10 节第 2 步的对照表、第 2.6 节的问题列表、第 8 节分词</td></tr>
+      <tr><td>所有测试用例</td><td>第 12 节，以及运行 <code>main.py</code> 的完整输出</td></tr>
+    </tbody>
+  </table></div>
+  <p>分工参考 <span class="tag advice">建议</span>：每人的心得都要写自己的工作量，按模块分最清楚。例如：</p>
+  <ul>
+    <li>一人负责读懂原版 <code>parser.py</code> / <code>brain.py</code>，以及 <code>parser_brain.py</code> 的重构；</li>
+    <li>一人负责词性规则与动作选择（<code>chinese_parser.py</code>），并做消融实验；</li>
+    <li>一人负责分词、测试用例与 <code>main.py</code>，以及多随机种子的稳定性测试；</li>
+    <li>报告按以上分工各写对应章节，最后由一人统稿。</li>
+  </ul>
+</section>
+</div>
+
+</body>
+</html>
