@@ -1,24 +1,20 @@
 # 中文依赖解析器
 
-把 dmitropolsky/assemblies 中基于集合演算的英文依赖解析器迁移到中文。
+把 dmitropolsky/assemblies 里的英文解析器改成能解析中文句子。
 
 ## 运行
-
-需要 Python 3.9 及以上。
 
 ```sh
 pip install -r requirements.txt
 python main.py
 ```
 
-程序依次解析 `test_cases.py` 中的全部测试用例，打印每句的分词、依赖 `(头词, 依存词, 标签)` 以及是否与期望一致，最后给出通过数。全部跑完约 50 秒。
+会依次解析 `test_cases.py` 里的所有句子，打印分词、依赖和是否正确，最后统计正确个数，大概要跑 40 秒（我们用的是 Python 3.13）。
 
 ## 文件
 
-| 文件 | 内容 |
-|---|---|
-| `brain.py` | 集合演算模拟器，复制自原仓库；第 414 行给 `truncnorm.rvs` 加了 `random_state=rng`，使结果完全由种子决定 |
-| `parser_brain.py` | 与语言无关的解析核心（抑制状态、project*、逐词解析、读出），由原仓库 `parser.py` 整理而来 |
-| `chinese_parser.py` | 中文语法：脑区、词汇表、各词性的规则、读出规则、jieba 分词与动作选择 |
-| `test_cases.py` | 全部测试句与手写的期望依赖 |
-| `main.py` | 一键运行入口 |
+- `brain.py`：原仓库的文件，只改了第 414 行，给 `truncnorm.rvs` 加上 `random_state=rng`，这样同一个种子每次结果都一样
+- `parser_brain.py`：解析部分，包括抑制状态、投影和读出
+- `chinese_parser.py`：中文的脑区、词汇表、各词性的规则、分词，以及 `ChineseParserBrain`
+- `test_cases.py`：测试句子和期望的依赖
+- `main.py`：运行入口

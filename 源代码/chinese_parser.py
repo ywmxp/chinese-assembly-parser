@@ -1,24 +1,47 @@
-"""中文语法描述：脑区、词汇表、词性规则（动作）、读出规则，以及分词与动作选择。"""
 import logging
+from collections import defaultdict
 
 import jieba
 
-from parser_brain import LEX, INHIBIT, DISINHIBIT, AreaRule, FiberRule, Action, Language, ParserBrain
+from parser_brain import ParserBrain, AreaRule, FiberRule, LEX, DISINHIBIT, INHIBIT
 
-SUBJ, OBJ, VERB, ADVERB, QUANT = "SUBJ", "OBJ", "VERB", "ADVERB", "QUANT"
-ADJ, ADJ2, ADJ3, ADJ4 = "ADJ", "ADJ2", "ADJ3", "ADJ4"
-# 连续的表语形容词依次放进这些脑区（论文第 6 节 COMP1..COMPm 的做法）
-PREDICATIVE_ADJ_AREAS = [ADJ, ADJ2, ADJ3, ADJ4]
+SUBJ = "SUBJ"
+OBJ = "OBJ"
+VERB = "VERB"
+ADJ = "ADJ"
+ADJ2 = "ADJ2"
+ADJ3 = "ADJ3"
+ADJ4 = "ADJ4"
+ADVERB = "ADVERB"
+QUANT = "QUANT"
 
-NOUN = "名词"          # 含代词
-TRANS_VERB = "及物动词"
-INTRANS_VERB = "不及物动词"
-COPULA = "系词"        # 课件中的“表语”：并非 / 是 / 真
-ADJECTIVE = "形容词"
-QUANTIFIER = "数量词"
-PARTICLE = "助词"      # 的 / 地 / 了
+AREAS = [LEX, SUBJ, OBJ, VERB, ADJ, ADJ2, ADJ3, ADJ4, ADVERB, QUANT]
+RECURRENT_AREAS = [SUBJ, OBJ, VERB, ADJ, ADJ2, ADJ3, ADJ4, ADVERB, QUANT]
 
-LEXICON = {
+# 连着出现的表语形容词依次放进这几个脑区
+PRED_ADJ_AREAS = [ADJ, ADJ2, ADJ3, ADJ4]
+
+CHINESE_READOUT_RULES = {
+    VERB: [LEX, SUBJ, OBJ, ADVERB, ADJ, ADJ2, ADJ3, ADJ4],
+    SUBJ: [LEX, QUANT, ADJ],
+    OBJ: [LEX, QUANT, ADJ],
+    ADJ: [LEX],
+    ADJ2: [LEX],
+    ADJ3: [LEX],
+    ADJ4: [LEX],
+    ADVERB: [LEX],
+    QUANT: [LEX],
+}
+
+NOUN = "noun"
+TRANS_VERB = "trans_verb"
+INTRANS_VERB = "intrans_verb"
+COPULA = "copula"
+ADJECTIVE = "adjective"
+QUANTIFIER = "quantifier"
+PARTICLE = "particle"
+
+LEXEME_DICT = {
     "我": NOUN, "你": NOUN, "他": NOUN, "人类": NOUN, "球": NOUN, "书": NOUN,
     "小猫": NOUN, "鱼": NOUN, "老师": NOUN, "狗": NOUN, "猫": NOUN,
     "踢": TRANS_VERB, "看": TRANS_VERB, "吃": TRANS_VERB, "追": TRANS_VERB, "喜欢": TRANS_VERB,
@@ -31,168 +54,225 @@ LEXICON = {
     "的": PARTICLE, "地": PARTICLE, "了": PARTICLE,
 }
 
-NOUN_ACTION = Action(
-    pre_rules=[
-        FiberRule(DISINHIBIT, LEX, SUBJ, 0),
-        FiberRule(DISINHIBIT, LEX, OBJ, 0),
-        FiberRule(DISINHIBIT, ADJ, SUBJ, 0),
-        FiberRule(DISINHIBIT, ADJ, OBJ, 0),
-        FiberRule(DISINHIBIT, QUANT, SUBJ, 0),
-        FiberRule(DISINHIBIT, QUANT, OBJ, 0),
-        FiberRule(DISINHIBIT, VERB, OBJ, 0),
-    ],
-    post_rules=[
-        # 修饰语用完即关，否则修饰主语的形容词会在宾语出现时再次投影进 OBJ
-        AreaRule(INHIBIT, ADJ, 0),
-        AreaRule(INHIBIT, QUANT, 0),
-        FiberRule(INHIBIT, LEX, SUBJ, 0),
-        FiberRule(INHIBIT, LEX, OBJ, 0),
-        FiberRule(INHIBIT, ADJ, SUBJ, 0),
-        FiberRule(INHIBIT, ADJ, OBJ, 0),
-        FiberRule(INHIBIT, QUANT, SUBJ, 0),
-        FiberRule(INHIBIT, QUANT, OBJ, 0),
-        FiberRule(INHIBIT, VERB, OBJ, 0),
-    ],
-)
 
-VERB_PRE_RULES = [
-    FiberRule(DISINHIBIT, LEX, VERB, 0),
-    FiberRule(DISINHIBIT, VERB, SUBJ, 0),
-    FiberRule(DISINHIBIT, VERB, ADVERB, 0),
-    # 只去掉 1 号因子：前面出现过状语时 ADVERB 才会因此打开
-    AreaRule(DISINHIBIT, ADVERB, 1),
-]
-
-TRANS_VERB_ACTION = Action(
-    pre_rules=VERB_PRE_RULES,
-    post_rules=[
-        FiberRule(INHIBIT, LEX, VERB, 0),
-        AreaRule(DISINHIBIT, OBJ, 0),
-        AreaRule(INHIBIT, SUBJ, 0),
-        AreaRule(INHIBIT, ADVERB, 0),
-    ],
-)
-
-INTRANS_VERB_ACTION = Action(
-    pre_rules=VERB_PRE_RULES,
-    post_rules=[
-        FiberRule(INHIBIT, LEX, VERB, 0),
-        AreaRule(INHIBIT, SUBJ, 0),
-        AreaRule(INHIBIT, ADVERB, 0),
-    ],
-)
-
-# 不像英文系词那样预先打开 ADJ–VERB，否则“我并非愚蠢的人类”中的“愚蠢”会连到“并非”上
-COPULA_ACTION = Action(
-    pre_rules=[
-        FiberRule(DISINHIBIT, LEX, VERB, 0),
-        FiberRule(DISINHIBIT, VERB, SUBJ, 0),
-    ],
-    post_rules=[
-        FiberRule(INHIBIT, LEX, VERB, 0),
-        AreaRule(DISINHIBIT, OBJ, 0),
-        AreaRule(INHIBIT, SUBJ, 0),
-    ],
-)
-
-ATTRIBUTIVE_ADJ_ACTION = Action(
-    pre_rules=[AreaRule(DISINHIBIT, ADJ, 0), FiberRule(DISINHIBIT, LEX, ADJ, 0)],
-    post_rules=[FiberRule(INHIBIT, LEX, ADJ, 0)],
-)
-
-ADVERBIAL_ACTION = Action(
-    pre_rules=[AreaRule(DISINHIBIT, ADVERB, 0), FiberRule(DISINHIBIT, LEX, ADVERB, 0)],
-    # 用 1 号因子暂时关闭 ADVERB，等动词的 pre 规则再打开
-    post_rules=[FiberRule(INHIBIT, LEX, ADVERB, 0), AreaRule(INHIBIT, ADVERB, 1)],
-)
-
-QUANTIFIER_ACTION = Action(
-    pre_rules=[AreaRule(DISINHIBIT, QUANT, 0), FiberRule(DISINHIBIT, LEX, QUANT, 0)],
-    post_rules=[FiberRule(INHIBIT, LEX, QUANT, 0)],
-)
-
-# 助词只用于选择前一个形容词的动作，本身不打开任何纤维
-PARTICLE_ACTION = Action(pre_rules=[], post_rules=[])
+def generic_noun():
+    return {
+        "PRE_RULES": [
+            FiberRule(DISINHIBIT, LEX, SUBJ, 0),
+            FiberRule(DISINHIBIT, LEX, OBJ, 0),
+            FiberRule(DISINHIBIT, ADJ, SUBJ, 0),
+            FiberRule(DISINHIBIT, ADJ, OBJ, 0),
+            FiberRule(DISINHIBIT, QUANT, SUBJ, 0),
+            FiberRule(DISINHIBIT, QUANT, OBJ, 0),
+            FiberRule(DISINHIBIT, VERB, OBJ, 0),
+        ],
+        "POST_RULES": [
+            # ADJ 不关的话，主语前的形容词会在宾语出现时再连到宾语上
+            AreaRule(INHIBIT, ADJ, 0),
+            AreaRule(INHIBIT, QUANT, 0),
+            FiberRule(INHIBIT, LEX, SUBJ, 0),
+            FiberRule(INHIBIT, LEX, OBJ, 0),
+            FiberRule(INHIBIT, ADJ, SUBJ, 0),
+            FiberRule(INHIBIT, ADJ, OBJ, 0),
+            FiberRule(INHIBIT, QUANT, SUBJ, 0),
+            FiberRule(INHIBIT, QUANT, OBJ, 0),
+            FiberRule(INHIBIT, VERB, OBJ, 0),
+        ],
+    }
 
 
-def predicative_adjective_action(area):
-    return Action(
-        pre_rules=[
+def generic_trans_verb():
+    return {
+        "PRE_RULES": [
+            FiberRule(DISINHIBIT, LEX, VERB, 0),
+            FiberRule(DISINHIBIT, VERB, SUBJ, 0),
+            FiberRule(DISINHIBIT, VERB, ADVERB, 0),
+            # 只去掉1号，前面有状语时 ADVERB 才会打开
+            AreaRule(DISINHIBIT, ADVERB, 1),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, VERB, 0),
+            AreaRule(DISINHIBIT, OBJ, 0),
+            AreaRule(INHIBIT, SUBJ, 0),
+            AreaRule(INHIBIT, ADVERB, 0),
+        ],
+    }
+
+
+def generic_intrans_verb():
+    return {
+        "PRE_RULES": [
+            FiberRule(DISINHIBIT, LEX, VERB, 0),
+            FiberRule(DISINHIBIT, VERB, SUBJ, 0),
+            FiberRule(DISINHIBIT, VERB, ADVERB, 0),
+            AreaRule(DISINHIBIT, ADVERB, 1),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, VERB, 0),
+            AreaRule(INHIBIT, SUBJ, 0),
+            AreaRule(INHIBIT, ADVERB, 0),
+        ],
+    }
+
+
+# 不打开 ADJ-VERB，否则宾语前的定语形容词也会连到系词上
+def generic_copula():
+    return {
+        "PRE_RULES": [
+            FiberRule(DISINHIBIT, LEX, VERB, 0),
+            FiberRule(DISINHIBIT, VERB, SUBJ, 0),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, VERB, 0),
+            AreaRule(DISINHIBIT, OBJ, 0),
+            AreaRule(INHIBIT, SUBJ, 0),
+        ],
+    }
+
+
+# 定语形容词，后面跟 的
+def generic_adjective():
+    return {
+        "PRE_RULES": [
+            AreaRule(DISINHIBIT, ADJ, 0),
+            FiberRule(DISINHIBIT, LEX, ADJ, 0),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, ADJ, 0),
+        ],
+    }
+
+
+# 状语，后面跟 地
+def generic_adverb():
+    return {
+        "PRE_RULES": [
+            AreaRule(DISINHIBIT, ADVERB, 0),
+            FiberRule(DISINHIBIT, LEX, ADVERB, 0),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, ADVERB, 0),
+            # 先用1号关上，等动词来了再打开
+            AreaRule(INHIBIT, ADVERB, 1),
+        ],
+    }
+
+
+# 表语形容词，area 是它放进去的脑区
+def generic_pred_adjective(area):
+    return {
+        "PRE_RULES": [
             AreaRule(DISINHIBIT, area, 0),
             FiberRule(DISINHIBIT, LEX, area, 0),
             FiberRule(DISINHIBIT, VERB, area, 0),
         ],
-        post_rules=[
+        "POST_RULES": [
             FiberRule(INHIBIT, LEX, area, 0),
             FiberRule(INHIBIT, VERB, area, 0),
         ],
-    )
+    }
 
 
-CATEGORY_ACTIONS = {
-    NOUN: NOUN_ACTION,
-    TRANS_VERB: TRANS_VERB_ACTION,
-    INTRANS_VERB: INTRANS_VERB_ACTION,
-    COPULA: COPULA_ACTION,
-    QUANTIFIER: QUANTIFIER_ACTION,
-    PARTICLE: PARTICLE_ACTION,
+# 数量词
+def generic_quantifier():
+    return {
+        "PRE_RULES": [
+            AreaRule(DISINHIBIT, QUANT, 0),
+            FiberRule(DISINHIBIT, LEX, QUANT, 0),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, QUANT, 0),
+        ],
+    }
+
+
+# 的 地 了 只用来判断前一个形容词怎么用，本身什么都不做
+def generic_particle():
+    return {
+        "PRE_RULES": [],
+        "POST_RULES": [],
+    }
+
+
+POS_RULES = {
+    NOUN: generic_noun,
+    TRANS_VERB: generic_trans_verb,
+    INTRANS_VERB: generic_intrans_verb,
+    COPULA: generic_copula,
+    QUANTIFIER: generic_quantifier,
+    PARTICLE: generic_particle,
 }
 
-CHINESE = Language(
-    areas=[SUBJ, OBJ, VERB, ADJ, ADJ2, ADJ3, ADJ4, ADVERB, QUANT],
-    initial_areas=[LEX, SUBJ, VERB],
-    vocabulary=list(LEXICON),
-    readout_rules={
-        VERB: [SUBJ, OBJ, ADVERB, ADJ, ADJ2, ADJ3, ADJ4],
-        SUBJ: [QUANT, ADJ],
-        OBJ: [QUANT, ADJ],
-    },
-    root_area=VERB,
-)
 
-# 词汇表里的词给很高的词频，让 jieba 优先切出它们（例如把“踢球”切成“踢 / 球”）
-LEXICON_WORD_FREQ = 1_000_000
+class ChineseParserBrain(ParserBrain):
+    def __init__(self, p=0.1, non_LEX_n=10000, non_LEX_k=100, LEX_k=20,
+                 default_beta=0.2, LEX_beta=1.0, recurrent_beta=0.05, interarea_beta=0.5, seed=0):
+        ParserBrain.__init__(self, p,
+                             vocabulary=list(LEXEME_DICT),
+                             all_areas=AREAS,
+                             initial_areas=[LEX, SUBJ, VERB],
+                             readout_rules=CHINESE_READOUT_RULES,
+                             root_area=VERB,
+                             seed=seed)
+
+        self.add_explicit_area(LEX, len(LEXEME_DICT) * LEX_k, LEX_k, default_beta)
+        for area in RECURRENT_AREAS:
+            self.add_area(area, non_LEX_n, non_LEX_k, default_beta)
+
+        custom_plasticities = defaultdict(list)
+        for area in RECURRENT_AREAS:
+            custom_plasticities[LEX].append((area, LEX_beta))
+            custom_plasticities[area].append((LEX, LEX_beta))
+            custom_plasticities[area].append((area, recurrent_beta))
+            for other_area in RECURRENT_AREAS:
+                if other_area == area:
+                    continue
+                custom_plasticities[area].append((other_area, interarea_beta))
+
+        self.update_plasticities(area_update_map=custom_plasticities)
+
 
 jieba.setLogLevel(logging.WARNING)
-_tokenizer = jieba.Tokenizer()
-for _word in LEXICON:
-    _tokenizer.add_word(_word, freq=LEXICON_WORD_FREQ)
+tokenizer = jieba.Tokenizer()
+# 词频给高一点，让 jieba 优先切出词汇表里的词
+for word in LEXEME_DICT:
+    tokenizer.add_word(word, freq=1000000)
 
 
 def segment(sentence):
-    words = _tokenizer.lcut(sentence, HMM=False)
-    unknown_words = [word for word in words if word not in LEXICON]
-    if unknown_words:
-        raise ValueError(f"词汇表中没有这些词：{unknown_words}")
+    words = tokenizer.lcut(sentence, HMM=False)
+    unknown = [w for w in words if w not in LEXEME_DICT]
+    if unknown:
+        raise ValueError("词汇表里没有这些词: " + " ".join(unknown))
     return words
 
 
+# 形容词看后面一个词：的 -> 定语，地 -> 状语，都不是就当表语
 def choose_actions(words):
-    """形容词的动作由紧跟其后的助词决定；连续的表语形容词按出现顺序放进不同脑区。"""
     actions = []
-    predicative_count = 0
-    for position, word in enumerate(words):
-        category = LEXICON[word]
-        if category != ADJECTIVE:
-            actions.append(CATEGORY_ACTIONS[category])
+    pred_adj_count = 0
+    for i, word in enumerate(words):
+        pos = LEXEME_DICT[word]
+        if pos != ADJECTIVE:
+            actions.append(POS_RULES[pos]())
             continue
 
-        next_word = words[position + 1] if position + 1 < len(words) else None
+        next_word = words[i + 1] if i + 1 < len(words) else None
         if next_word == "的":
-            actions.append(ATTRIBUTIVE_ADJ_ACTION)
+            actions.append(generic_adjective())
         elif next_word == "地":
-            actions.append(ADVERBIAL_ACTION)
+            actions.append(generic_adverb())
         else:
-            # 抑制/去抑制是幂等的集合操作，无法区分第几个表语形容词，只能在这里按顺序分配脑区
-            if predicative_count == len(PREDICATIVE_ADJ_AREAS):
-                raise ValueError(f"最多支持 {len(PREDICATIVE_ADJ_AREAS)} 个连续的表语形容词")
-            actions.append(predicative_adjective_action(PREDICATIVE_ADJ_AREAS[predicative_count]))
-            predicative_count += 1
+            # 规则没法区分这是第几个表语形容词，只能在这里数
+            if pred_adj_count == len(PRED_ADJ_AREAS):
+                raise ValueError("表语形容词最多 %d 个" % len(PRED_ADJ_AREAS))
+            actions.append(generic_pred_adjective(PRED_ADJ_AREAS[pred_adj_count]))
+            pred_adj_count += 1
     return actions
 
 
 def parse(sentence, seed=0):
-    """每句话新建一个 ParserBrain，避免上一句留下的连接影响本句。"""
     words = segment(sentence)
-    brain = ParserBrain(CHINESE, seed=seed)
-    return words, brain.parse(words, choose_actions(words))
+    # 每句话都要新建一个，不然上一句建立的连接还在
+    b = ChineseParserBrain(seed=seed)
+    return words, b.parse(words, choose_actions(words))

@@ -383,7 +383,7 @@ details[open] > summary { margin-bottom: 10px; }
     <tbody>
       <tr><td class="nowrap"><code>brain.py</code></td><td>集合演算模拟器：脑区、突触、k-cap、赫布可塑性</td><td>原版复制，改了一行</td></tr>
       <tr><td class="nowrap"><code>parser_brain.py</code></td><td>通用解析核心：抑制状态、project*、算法 2 主循环、算法 3 读出、getWord</td><td>由原版 <code>parser.py</code> 整理</td></tr>
-      <tr><td class="nowrap"><code>chinese_parser.py</code></td><td>中文语法：脑区、词汇表、各词性的 pre/post 规则、读出规则、分词、动作选择、<code>parse()</code></td><td>新写</td></tr>
+      <tr><td class="nowrap"><code>chinese_parser.py</code></td><td>中文语法：脑区、词汇表、各词性的 pre/post 规则、读出规则、<code>ChineseParserBrain</code>、分词、动作选择、<code>parse()</code></td><td>新写</td></tr>
       <tr><td class="nowrap"><code>test_cases.py</code></td><td>所有测试句和期望依赖</td><td>新写</td></tr>
       <tr><td class="nowrap"><code>main.py</code></td><td>一键运行：解析全部用例、打印结果、统计通过数</td><td>新写</td></tr>
       <tr><td class="nowrap"><code>requirements.txt</code></td><td><code>numpy</code>、<code>scipy</code>、<code>jieba</code></td><td>新写</td></tr>
@@ -644,7 +644,7 @@ details[open] > summary { margin-bottom: 10px; }
   <ol class="steps">
     <li><div>
       <h3>准备环境和 brain.py</h3>
-      <p>Python 3.9 以上，<code>pip install numpy scipy jieba</code>。从 GitHub 仓库 dmitropolsky/assemblies 复制 <code>brain.py</code>，不需要修改就能用。</p>
+      <p>Python 3.9 以上，<code>pip install numpy scipy jieba</code>。从 GitHub 仓库 dmitropolsky/assemblies 复制 <code>brain.py</code>。</p>
       <p>原版 <code>brain.py</code> 第 414 行的 <code>truncnorm.rvs(...)</code> 用的是 numpy 的全局随机数，<code>Brain(seed=…)</code> 管不到它，所以每次运行结果可能不同。源代码里已给它加上 <code>random_state=rng</code>，结果完全由种子决定：换两种 Python 哈希种子各跑一遍，36 句全部正确，输出逐字相同 <span class="tag verified">实测</span>。这是对 <code>brain.py</code> 唯一的改动。</p>
       <div class="code-title">brain.py 第 414 行（已修改）</div>
 <pre><code>potential_new_winner_inputs = (mu + truncnorm.rvs(a, np.inf, scale=std, size=target_area.k, random_state=rng)).round(0)</code></pre>
@@ -654,47 +654,70 @@ details[open] > summary { margin-bottom: 10px; }
       <h3>parser_brain.py：通用核心</h3>
       <p>下表是它和原版 <code>parser.py</code> 的对应关系，写报告的“修改/重构思路”时可以直接参考 <span class="tag source">源码</span>：</p>
       <div class="table-wrap"><table>
-        <thead><tr><th>原版 parser.py</th><th>parser_brain.py</th><th>改了什么</th></tr></thead>
+        <thead><tr><th>原版 parser.py</th><th>本实验</th><th>改了什么</th></tr></thead>
         <tbody>
-          <tr><td><code>ParserBrain</code> + <code>EnglishParserBrain</code> / <code>RussianParserBrain</code> 的构造函数</td><td><code>ParserBrain(language, seed)</code></td><td>语言描述作为参数传入；去掉两个子类里重复的建脑区、设可塑性代码</td></tr>
-          <tr><td><code>fiber_states[a][b]</code>，双向各存一份</td><td><code>fiber_inhibitors[frozenset((a, b))]</code></td><td>一条纤维只存一份状态</td></tr>
-          <tr><td><code>applyRule</code> / <code>applyFiberRule</code> / <code>applyAreaRule</code></td><td><code>_apply_rule</code></td><td>合并为一个</td></tr>
-          <tr><td><code>getProjectMap</code></td><td><code>_project_map</code></td><td>逻辑不变；显式跳过脑区与自身配对</td></tr>
-          <tr><td><code>parseHelper</code> 中的固定/清空逻辑 + 20 轮 <code>parse_project</code></td><td><code>_strong_project</code></td><td>即 project*；先取出 LEX 的投影目标，避免遍历时修改字典</td></tr>
-          <tr><td><code>parseHelper</code> 的逐词循环</td><td><code>parse(words, actions)</code></td><td>词和动作由语言前端给出；最后返回依赖列表</td></tr>
-          <tr><td><code>read_out</code> 内部函数（FIBER_READOUT）</td><td><code>_read_out</code> / <code>_read_out_area</code></td><td>返回而不是打印；LEX 单独处理，读出规则只列子脑区</td></tr>
-          <tr><td><code>getWord</code>（及英文版引用 <code>DET_SIZE</code> 的分支）</td><td><code>_get_word</code></td><td>读不出词时返回 <code>&lt;NON-WORD&gt;</code></td></tr>
-          <tr><td><code>ParserDebugger</code>、<code>ReadoutMethod</code>、<code>potentiate_word_in_LEX</code>、<code>pptree</code></td><td>删除</td><td>本任务用不到</td></tr>
+          <tr><td><code>ParserBrain</code> 的构造函数</td><td><code>ParserBrain</code> 的构造函数</td><td>改为接收词汇表、脑区、初始打开的脑区、读出规则和根脑区</td></tr>
+          <tr><td><code>initialize_states</code>、<code>applyRule</code>、<code>getProjectMap</code>、<code>parse_project</code>、<code>activateWord</code></td><td>同名方法</td><td>基本不变</td></tr>
+          <tr><td><code>getWord</code>（及 <code>EnglishParserBrain</code> 中返回 <code>&lt;NON-WORD&gt;</code> 的部分）</td><td><code>ParserBrain.getWord</code></td><td>读不出词时返回 <code>&lt;NON-WORD&gt;</code>；去掉了引用未定义 <code>DET_SIZE</code> 的分支</td></tr>
+          <tr><td><code>getActivatedFibers</code></td><td>同名方法</td><td>按读出规则中的顺序筛选，输出顺序固定</td></tr>
+          <tr><td><code>parseHelper</code> 的逐词循环</td><td><code>ParserBrain.parse(words, actions)</code></td><td>移入类中；词和规则由 <code>chinese_parser.py</code> 给出；先取出 LEX 的投影目标，避免遍历时修改字典</td></tr>
+          <tr><td><code>parseHelper</code> 中的 <code>read_out</code></td><td><code>ParserBrain.readOut</code></td><td>返回依赖列表，不再打印</td></tr>
+          <tr><td><code>EnglishParserBrain</code></td><td><code>chinese_parser.py</code> 中的 <code>ChineseParserBrain</code></td><td>结构相同，换成中文的脑区和读出规则</td></tr>
+          <tr><td><code>generic_noun()</code> 等规则函数、<code>LEXEME_DICT</code></td><td>写法相同的规则函数、<code>LEXEME_DICT</code></td><td>规则改为中文版；<code>LEXEME_DICT</code> 只记录词性，规则由 <code>choose_actions()</code> 选择</td></tr>
+          <tr><td><code>RussianParserBrain</code>、<code>ParserDebugger</code>、<code>ReadoutMethod</code>、<code>potentiate_word_in_LEX</code>、<code>pptree</code></td><td>删除</td><td>本任务用不到</td></tr>
         </tbody>
       </table></div>
-      <p>对外只需要两样东西：<code>Language(areas, initial_areas, vocabulary, readout_rules, root_area)</code> 描述一门语言；<code>ParserBrain(language).parse(words, actions)</code> 返回 <code>Dependency(head, dependent, label)</code> 列表。注意每个句子都要新建一个 <code>ParserBrain</code>，否则上一句的连接会残留。</p>
+      <p>用法：<code>ChineseParserBrain(seed=0).parse(words, actions)</code> 返回 <code>(头词, 依存词, 脑区)</code> 元组的列表，<code>actions</code> 是每个词的规则字典（含 <code>PRE_RULES</code> 和 <code>POST_RULES</code>）。注意每个句子都要新建一个 <code>ChineseParserBrain</code>，否则上一句的连接会残留。</p>
     </div></li>
 
     <li><div>
       <h3>chinese_parser.py：中文语法</h3>
-      <p>按下面的顺序写：常量 → 词汇表 → 各词性的动作 → 语言描述 → 分词 → 动作选择 → <code>parse()</code>。以下代码与 <code>源代码/chinese_parser.py</code> 完全一致。</p>
-      <div class="code-title">chinese_parser.py（一）脑区、词性、词汇表</div>
-<pre><code>"""中文语法描述：脑区、词汇表、词性规则（动作）、读出规则，以及分词与动作选择。"""
-import logging
+      <p>按下面的顺序写：脑区和读出规则 → 词汇表 → 各词性的规则函数 → <code>ChineseParserBrain</code> → 分词 → 动作选择 → <code>parse()</code>。以下代码与 <code>源代码/chinese_parser.py</code> 完全一致。</p>
+      <div class="code-title">chinese_parser.py（一）脑区、读出规则、词性、词汇表</div>
+<pre><code>import logging
+from collections import defaultdict
 
 import jieba
 
-from parser_brain import LEX, INHIBIT, DISINHIBIT, AreaRule, FiberRule, Action, Language, ParserBrain
+from parser_brain import ParserBrain, AreaRule, FiberRule, LEX, DISINHIBIT, INHIBIT
 
-SUBJ, OBJ, VERB, ADVERB, QUANT = "SUBJ", "OBJ", "VERB", "ADVERB", "QUANT"
-ADJ, ADJ2, ADJ3, ADJ4 = "ADJ", "ADJ2", "ADJ3", "ADJ4"
-# 连续的表语形容词依次放进这些脑区（论文第 6 节 COMP1..COMPm 的做法）
-PREDICATIVE_ADJ_AREAS = [ADJ, ADJ2, ADJ3, ADJ4]
+SUBJ = "SUBJ"
+OBJ = "OBJ"
+VERB = "VERB"
+ADJ = "ADJ"
+ADJ2 = "ADJ2"
+ADJ3 = "ADJ3"
+ADJ4 = "ADJ4"
+ADVERB = "ADVERB"
+QUANT = "QUANT"
 
-NOUN = "名词"          # 含代词
-TRANS_VERB = "及物动词"
-INTRANS_VERB = "不及物动词"
-COPULA = "系词"        # 课件中的“表语”：并非 / 是 / 真
-ADJECTIVE = "形容词"
-QUANTIFIER = "数量词"
-PARTICLE = "助词"      # 的 / 地 / 了
+AREAS = [LEX, SUBJ, OBJ, VERB, ADJ, ADJ2, ADJ3, ADJ4, ADVERB, QUANT]
+RECURRENT_AREAS = [SUBJ, OBJ, VERB, ADJ, ADJ2, ADJ3, ADJ4, ADVERB, QUANT]
 
-LEXICON = {
+# 连着出现的表语形容词依次放进这几个脑区
+PRED_ADJ_AREAS = [ADJ, ADJ2, ADJ3, ADJ4]
+
+CHINESE_READOUT_RULES = {
+    VERB: [LEX, SUBJ, OBJ, ADVERB, ADJ, ADJ2, ADJ3, ADJ4],
+    SUBJ: [LEX, QUANT, ADJ],
+    OBJ: [LEX, QUANT, ADJ],
+    ADJ: [LEX],
+    ADJ2: [LEX],
+    ADJ3: [LEX],
+    ADJ4: [LEX],
+    ADVERB: [LEX],
+    QUANT: [LEX],
+}
+
+NOUN = "noun"
+TRANS_VERB = "trans_verb"
+INTRANS_VERB = "intrans_verb"
+COPULA = "copula"
+ADJECTIVE = "adjective"
+QUANTIFIER = "quantifier"
+PARTICLE = "particle"
+
+LEXEME_DICT = {
     "我": NOUN, "你": NOUN, "他": NOUN, "人类": NOUN, "球": NOUN, "书": NOUN,
     "小猫": NOUN, "鱼": NOUN, "老师": NOUN, "狗": NOUN, "猫": NOUN,
     "踢": TRANS_VERB, "看": TRANS_VERB, "吃": TRANS_VERB, "追": TRANS_VERB, "喜欢": TRANS_VERB,
@@ -706,298 +729,337 @@ LEXICON = {
     "一颗": QUANTIFIER, "一只": QUANTIFIER, "一本": QUANTIFIER,
     "的": PARTICLE, "地": PARTICLE, "了": PARTICLE,
 }</code></pre>
-      <div class="code-title">chinese_parser.py（二）各词性的动作</div>
-<pre><code>NOUN_ACTION = Action(
-    pre_rules=[
-        FiberRule(DISINHIBIT, LEX, SUBJ, 0),
-        FiberRule(DISINHIBIT, LEX, OBJ, 0),
-        FiberRule(DISINHIBIT, ADJ, SUBJ, 0),
-        FiberRule(DISINHIBIT, ADJ, OBJ, 0),
-        FiberRule(DISINHIBIT, QUANT, SUBJ, 0),
-        FiberRule(DISINHIBIT, QUANT, OBJ, 0),
-        FiberRule(DISINHIBIT, VERB, OBJ, 0),
-    ],
-    post_rules=[
-        # 修饰语用完即关，否则修饰主语的形容词会在宾语出现时再次投影进 OBJ
-        AreaRule(INHIBIT, ADJ, 0),
-        AreaRule(INHIBIT, QUANT, 0),
-        FiberRule(INHIBIT, LEX, SUBJ, 0),
-        FiberRule(INHIBIT, LEX, OBJ, 0),
-        FiberRule(INHIBIT, ADJ, SUBJ, 0),
-        FiberRule(INHIBIT, ADJ, OBJ, 0),
-        FiberRule(INHIBIT, QUANT, SUBJ, 0),
-        FiberRule(INHIBIT, QUANT, OBJ, 0),
-        FiberRule(INHIBIT, VERB, OBJ, 0),
-    ],
-)
-
-VERB_PRE_RULES = [
-    FiberRule(DISINHIBIT, LEX, VERB, 0),
-    FiberRule(DISINHIBIT, VERB, SUBJ, 0),
-    FiberRule(DISINHIBIT, VERB, ADVERB, 0),
-    # 只去掉 1 号因子：前面出现过状语时 ADVERB 才会因此打开
-    AreaRule(DISINHIBIT, ADVERB, 1),
-]
-
-TRANS_VERB_ACTION = Action(
-    pre_rules=VERB_PRE_RULES,
-    post_rules=[
-        FiberRule(INHIBIT, LEX, VERB, 0),
-        AreaRule(DISINHIBIT, OBJ, 0),
-        AreaRule(INHIBIT, SUBJ, 0),
-        AreaRule(INHIBIT, ADVERB, 0),
-    ],
-)
-
-INTRANS_VERB_ACTION = Action(
-    pre_rules=VERB_PRE_RULES,
-    post_rules=[
-        FiberRule(INHIBIT, LEX, VERB, 0),
-        AreaRule(INHIBIT, SUBJ, 0),
-        AreaRule(INHIBIT, ADVERB, 0),
-    ],
-)
-
-# 不像英文系词那样预先打开 ADJ–VERB，否则“我并非愚蠢的人类”中的“愚蠢”会连到“并非”上
-COPULA_ACTION = Action(
-    pre_rules=[
-        FiberRule(DISINHIBIT, LEX, VERB, 0),
-        FiberRule(DISINHIBIT, VERB, SUBJ, 0),
-    ],
-    post_rules=[
-        FiberRule(INHIBIT, LEX, VERB, 0),
-        AreaRule(DISINHIBIT, OBJ, 0),
-        AreaRule(INHIBIT, SUBJ, 0),
-    ],
-)
-
-ATTRIBUTIVE_ADJ_ACTION = Action(
-    pre_rules=[AreaRule(DISINHIBIT, ADJ, 0), FiberRule(DISINHIBIT, LEX, ADJ, 0)],
-    post_rules=[FiberRule(INHIBIT, LEX, ADJ, 0)],
-)
-
-ADVERBIAL_ACTION = Action(
-    pre_rules=[AreaRule(DISINHIBIT, ADVERB, 0), FiberRule(DISINHIBIT, LEX, ADVERB, 0)],
-    # 用 1 号因子暂时关闭 ADVERB，等动词的 pre 规则再打开
-    post_rules=[FiberRule(INHIBIT, LEX, ADVERB, 0), AreaRule(INHIBIT, ADVERB, 1)],
-)
-
-QUANTIFIER_ACTION = Action(
-    pre_rules=[AreaRule(DISINHIBIT, QUANT, 0), FiberRule(DISINHIBIT, LEX, QUANT, 0)],
-    post_rules=[FiberRule(INHIBIT, LEX, QUANT, 0)],
-)
-
-# 助词只用于选择前一个形容词的动作，本身不打开任何纤维
-PARTICLE_ACTION = Action(pre_rules=[], post_rules=[])
+      <div class="code-title">chinese_parser.py（二）各词性的规则</div>
+<pre><code>def generic_noun():
+    return {
+        "PRE_RULES": [
+            FiberRule(DISINHIBIT, LEX, SUBJ, 0),
+            FiberRule(DISINHIBIT, LEX, OBJ, 0),
+            FiberRule(DISINHIBIT, ADJ, SUBJ, 0),
+            FiberRule(DISINHIBIT, ADJ, OBJ, 0),
+            FiberRule(DISINHIBIT, QUANT, SUBJ, 0),
+            FiberRule(DISINHIBIT, QUANT, OBJ, 0),
+            FiberRule(DISINHIBIT, VERB, OBJ, 0),
+        ],
+        "POST_RULES": [
+            # ADJ 不关的话，主语前的形容词会在宾语出现时再连到宾语上
+            AreaRule(INHIBIT, ADJ, 0),
+            AreaRule(INHIBIT, QUANT, 0),
+            FiberRule(INHIBIT, LEX, SUBJ, 0),
+            FiberRule(INHIBIT, LEX, OBJ, 0),
+            FiberRule(INHIBIT, ADJ, SUBJ, 0),
+            FiberRule(INHIBIT, ADJ, OBJ, 0),
+            FiberRule(INHIBIT, QUANT, SUBJ, 0),
+            FiberRule(INHIBIT, QUANT, OBJ, 0),
+            FiberRule(INHIBIT, VERB, OBJ, 0),
+        ],
+    }
 
 
-def predicative_adjective_action(area):
-    return Action(
-        pre_rules=[
+def generic_trans_verb():
+    return {
+        "PRE_RULES": [
+            FiberRule(DISINHIBIT, LEX, VERB, 0),
+            FiberRule(DISINHIBIT, VERB, SUBJ, 0),
+            FiberRule(DISINHIBIT, VERB, ADVERB, 0),
+            # 只去掉1号，前面有状语时 ADVERB 才会打开
+            AreaRule(DISINHIBIT, ADVERB, 1),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, VERB, 0),
+            AreaRule(DISINHIBIT, OBJ, 0),
+            AreaRule(INHIBIT, SUBJ, 0),
+            AreaRule(INHIBIT, ADVERB, 0),
+        ],
+    }
+
+
+def generic_intrans_verb():
+    return {
+        "PRE_RULES": [
+            FiberRule(DISINHIBIT, LEX, VERB, 0),
+            FiberRule(DISINHIBIT, VERB, SUBJ, 0),
+            FiberRule(DISINHIBIT, VERB, ADVERB, 0),
+            AreaRule(DISINHIBIT, ADVERB, 1),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, VERB, 0),
+            AreaRule(INHIBIT, SUBJ, 0),
+            AreaRule(INHIBIT, ADVERB, 0),
+        ],
+    }
+
+
+# 不打开 ADJ-VERB，否则宾语前的定语形容词也会连到系词上
+def generic_copula():
+    return {
+        "PRE_RULES": [
+            FiberRule(DISINHIBIT, LEX, VERB, 0),
+            FiberRule(DISINHIBIT, VERB, SUBJ, 0),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, VERB, 0),
+            AreaRule(DISINHIBIT, OBJ, 0),
+            AreaRule(INHIBIT, SUBJ, 0),
+        ],
+    }
+
+
+# 定语形容词，后面跟 的
+def generic_adjective():
+    return {
+        "PRE_RULES": [
+            AreaRule(DISINHIBIT, ADJ, 0),
+            FiberRule(DISINHIBIT, LEX, ADJ, 0),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, ADJ, 0),
+        ],
+    }
+
+
+# 状语，后面跟 地
+def generic_adverb():
+    return {
+        "PRE_RULES": [
+            AreaRule(DISINHIBIT, ADVERB, 0),
+            FiberRule(DISINHIBIT, LEX, ADVERB, 0),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, ADVERB, 0),
+            # 先用1号关上，等动词来了再打开
+            AreaRule(INHIBIT, ADVERB, 1),
+        ],
+    }
+
+
+# 表语形容词，area 是它放进去的脑区
+def generic_pred_adjective(area):
+    return {
+        "PRE_RULES": [
             AreaRule(DISINHIBIT, area, 0),
             FiberRule(DISINHIBIT, LEX, area, 0),
             FiberRule(DISINHIBIT, VERB, area, 0),
         ],
-        post_rules=[
+        "POST_RULES": [
             FiberRule(INHIBIT, LEX, area, 0),
             FiberRule(INHIBIT, VERB, area, 0),
         ],
-    )
+    }
 
 
-CATEGORY_ACTIONS = {
-    NOUN: NOUN_ACTION,
-    TRANS_VERB: TRANS_VERB_ACTION,
-    INTRANS_VERB: INTRANS_VERB_ACTION,
-    COPULA: COPULA_ACTION,
-    QUANTIFIER: QUANTIFIER_ACTION,
-    PARTICLE: PARTICLE_ACTION,
+# 数量词
+def generic_quantifier():
+    return {
+        "PRE_RULES": [
+            AreaRule(DISINHIBIT, QUANT, 0),
+            FiberRule(DISINHIBIT, LEX, QUANT, 0),
+        ],
+        "POST_RULES": [
+            FiberRule(INHIBIT, LEX, QUANT, 0),
+        ],
+    }
+
+
+# 的 地 了 只用来判断前一个形容词怎么用，本身什么都不做
+def generic_particle():
+    return {
+        "PRE_RULES": [],
+        "POST_RULES": [],
+    }
+
+
+POS_RULES = {
+    NOUN: generic_noun,
+    TRANS_VERB: generic_trans_verb,
+    INTRANS_VERB: generic_intrans_verb,
+    COPULA: generic_copula,
+    QUANTIFIER: generic_quantifier,
+    PARTICLE: generic_particle,
 }</code></pre>
-      <div class="code-title">chinese_parser.py（三）语言描述、分词、动作选择、parse()</div>
-<pre><code>CHINESE = Language(
-    areas=[SUBJ, OBJ, VERB, ADJ, ADJ2, ADJ3, ADJ4, ADVERB, QUANT],
-    initial_areas=[LEX, SUBJ, VERB],
-    vocabulary=list(LEXICON),
-    readout_rules={
-        VERB: [SUBJ, OBJ, ADVERB, ADJ, ADJ2, ADJ3, ADJ4],
-        SUBJ: [QUANT, ADJ],
-        OBJ: [QUANT, ADJ],
-    },
-    root_area=VERB,
-)
+      <div class="code-title">chinese_parser.py（三）ChineseParserBrain、分词、动作选择、parse()</div>
+<pre><code>class ChineseParserBrain(ParserBrain):
+    def __init__(self, p=0.1, non_LEX_n=10000, non_LEX_k=100, LEX_k=20,
+                 default_beta=0.2, LEX_beta=1.0, recurrent_beta=0.05, interarea_beta=0.5, seed=0):
+        ParserBrain.__init__(self, p,
+                             vocabulary=list(LEXEME_DICT),
+                             all_areas=AREAS,
+                             initial_areas=[LEX, SUBJ, VERB],
+                             readout_rules=CHINESE_READOUT_RULES,
+                             root_area=VERB,
+                             seed=seed)
 
-# 词汇表里的词给很高的词频，让 jieba 优先切出它们（例如把“踢球”切成“踢 / 球”）
-LEXICON_WORD_FREQ = 1_000_000
+        self.add_explicit_area(LEX, len(LEXEME_DICT) * LEX_k, LEX_k, default_beta)
+        for area in RECURRENT_AREAS:
+            self.add_area(area, non_LEX_n, non_LEX_k, default_beta)
+
+        custom_plasticities = defaultdict(list)
+        for area in RECURRENT_AREAS:
+            custom_plasticities[LEX].append((area, LEX_beta))
+            custom_plasticities[area].append((LEX, LEX_beta))
+            custom_plasticities[area].append((area, recurrent_beta))
+            for other_area in RECURRENT_AREAS:
+                if other_area == area:
+                    continue
+                custom_plasticities[area].append((other_area, interarea_beta))
+
+        self.update_plasticities(area_update_map=custom_plasticities)
+
 
 jieba.setLogLevel(logging.WARNING)
-_tokenizer = jieba.Tokenizer()
-for _word in LEXICON:
-    _tokenizer.add_word(_word, freq=LEXICON_WORD_FREQ)
+tokenizer = jieba.Tokenizer()
+# 词频给高一点，让 jieba 优先切出词汇表里的词
+for word in LEXEME_DICT:
+    tokenizer.add_word(word, freq=1000000)
 
 
 def segment(sentence):
-    words = _tokenizer.lcut(sentence, HMM=False)
-    unknown_words = [word for word in words if word not in LEXICON]
-    if unknown_words:
-        raise ValueError(f"词汇表中没有这些词：{unknown_words}")
+    words = tokenizer.lcut(sentence, HMM=False)
+    unknown = [w for w in words if w not in LEXEME_DICT]
+    if unknown:
+        raise ValueError("词汇表里没有这些词: " + " ".join(unknown))
     return words
 
 
+# 形容词看后面一个词：的 -&gt; 定语，地 -&gt; 状语，都不是就当表语
 def choose_actions(words):
-    """形容词的动作由紧跟其后的助词决定；连续的表语形容词按出现顺序放进不同脑区。"""
     actions = []
-    predicative_count = 0
-    for position, word in enumerate(words):
-        category = LEXICON[word]
-        if category != ADJECTIVE:
-            actions.append(CATEGORY_ACTIONS[category])
+    pred_adj_count = 0
+    for i, word in enumerate(words):
+        pos = LEXEME_DICT[word]
+        if pos != ADJECTIVE:
+            actions.append(POS_RULES[pos]())
             continue
 
-        next_word = words[position + 1] if position + 1 &lt; len(words) else None
+        next_word = words[i + 1] if i + 1 &lt; len(words) else None
         if next_word == "的":
-            actions.append(ATTRIBUTIVE_ADJ_ACTION)
+            actions.append(generic_adjective())
         elif next_word == "地":
-            actions.append(ADVERBIAL_ACTION)
+            actions.append(generic_adverb())
         else:
-            # 抑制/去抑制是幂等的集合操作，无法区分第几个表语形容词，只能在这里按顺序分配脑区
-            if predicative_count == len(PREDICATIVE_ADJ_AREAS):
-                raise ValueError(f"最多支持 {len(PREDICATIVE_ADJ_AREAS)} 个连续的表语形容词")
-            actions.append(predicative_adjective_action(PREDICATIVE_ADJ_AREAS[predicative_count]))
-            predicative_count += 1
+            # 规则没法区分这是第几个表语形容词，只能在这里数
+            if pred_adj_count == len(PRED_ADJ_AREAS):
+                raise ValueError("表语形容词最多 %d 个" % len(PRED_ADJ_AREAS))
+            actions.append(generic_pred_adjective(PRED_ADJ_AREAS[pred_adj_count]))
+            pred_adj_count += 1
     return actions
 
 
 def parse(sentence, seed=0):
-    """每句话新建一个 ParserBrain，避免上一句留下的连接影响本句。"""
     words = segment(sentence)
-    brain = ParserBrain(CHINESE, seed=seed)
-    return words, brain.parse(words, choose_actions(words))</code></pre>
+    # 每句话都要新建一个，不然上一句建立的连接还在
+    b = ChineseParserBrain(seed=seed)
+    return words, b.parse(words, choose_actions(words))</code></pre>
     </div></li>
 
     <li><div>
       <h3>test_cases.py：测试用例</h3>
       <p>每个用例包含句式编号、句子和期望依赖。期望依赖必须手写，不能从解析器的输出里抄。句式 7 有 4 个可选成分，用 <code>itertools.product</code> 生成全部 16 种组合，期望依赖按成分逐条拼出来。以下为完整文件。</p>
-<pre><code>"""全部测试用例：句式编号、句子和手写的期望依赖 (头词, 依存词, 标签)，标签为依存词所在的脑区。"""
-from collections import namedtuple
+<pre><code># 测试用例：(句式, 句子, 期望的依赖)，依赖写成 (头词, 依存词, 脑区)
 import itertools
 
-TestCase = namedtuple("TestCase", ["pattern", "sentence", "expected"])
-
 TEST_CASES = [
-    # 句式 1：主语 +（副词）+ 不及物动词
-    TestCase("句式 1", "我无可奈何地哭了", [("哭", "我", "SUBJ"), ("哭", "无可奈何", "ADVERB")]),
-    TestCase("句式 1", "我哭了", [("哭", "我", "SUBJ")]),
-    TestCase("句式 1", "可爱的小猫开心地笑了",
-             [("笑", "小猫", "SUBJ"), ("笑", "开心", "ADVERB"), ("小猫", "可爱", "ADJ")]),
+    ("句式 1", "我无可奈何地哭了", [("哭", "我", "SUBJ"), ("哭", "无可奈何", "ADVERB")]),
+    ("句式 1", "我哭了", [("哭", "我", "SUBJ")]),
+    ("句式 1", "可爱的小猫开心地笑了", [("笑", "小猫", "SUBJ"), ("笑", "开心", "ADVERB"), ("小猫", "可爱", "ADJ")]),
 
-    # 句式 2：主语 + 表语/及物动词 + 宾语
-    TestCase("句式 2", "我并非人类", [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ")]),
-    TestCase("句式 2", "我踢球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ")]),
-    TestCase("句式 2", "他是老师", [("是", "他", "SUBJ"), ("是", "老师", "OBJ")]),
-    TestCase("句式 2", "我看书", [("看", "我", "SUBJ"), ("看", "书", "OBJ")]),
-    TestCase("句式 2", "我踢了球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ")]),
+    ("句式 2", "我并非人类", [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ")]),
+    ("句式 2", "我踢球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ")]),
+    ("句式 2", "他是老师", [("是", "他", "SUBJ"), ("是", "老师", "OBJ")]),
+    ("句式 2", "我看书", [("看", "我", "SUBJ"), ("看", "书", "OBJ")]),
+    ("句式 2", "我踢了球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ")]),
 
-    # 句式 3：主语 + 表语 + 形容词
-    TestCase("句式 3", "你真善良", [("真", "你", "SUBJ"), ("真", "善良", "ADJ")]),
+    ("句式 3", "你真善良", [("真", "你", "SUBJ"), ("真", "善良", "ADJ")]),
 
-    # 句式 4：形容词 + 主语 + 表语/及物动词 + 宾语
-    TestCase("句式 4", "愚蠢的我并非人类",
-             [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("我", "愚蠢", "ADJ")]),
-    TestCase("句式 4", "愚蠢的我踢球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("我", "愚蠢", "ADJ")]),
+    ("句式 4", "愚蠢的我并非人类", [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("我", "愚蠢", "ADJ")]),
+    ("句式 4", "愚蠢的我踢球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("我", "愚蠢", "ADJ")]),
 
-    # 句式 5：主语 + 表语/及物动词 + 形容词 + 宾语
-    TestCase("句式 5", "我并非愚蠢的人类",
-             [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("人类", "愚蠢", "ADJ")]),
-    TestCase("句式 5", "我踢硬邦邦的球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("球", "硬邦邦", "ADJ")]),
+    ("句式 5", "我并非愚蠢的人类", [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("人类", "愚蠢", "ADJ")]),
+    ("句式 5", "我踢硬邦邦的球", [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("球", "硬邦邦", "ADJ")]),
 
-    # 句式 6：形容词 + 主语 + 表语/及物动词 + 形容词 + 宾语
-    TestCase("句式 6", "聪明的我并非愚蠢的人类",
-             [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("我", "聪明", "ADJ"), ("人类", "愚蠢", "ADJ")]),
-    TestCase("句式 6", "愚蠢的我踢硬邦邦的球",
-             [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("我", "愚蠢", "ADJ"), ("球", "硬邦邦", "ADJ")]),
+    ("句式 6", "聪明的我并非愚蠢的人类",
+     [("并非", "我", "SUBJ"), ("并非", "人类", "OBJ"), ("我", "聪明", "ADJ"), ("人类", "愚蠢", "ADJ")]),
+    ("句式 6", "愚蠢的我踢硬邦邦的球",
+     [("踢", "我", "SUBJ"), ("踢", "球", "OBJ"), ("我", "愚蠢", "ADJ"), ("球", "硬邦邦", "ADJ")]),
 ]
 
-# 句式 7：（形容词）+ 主语 +（副词）+ 及物动词 +（量词）+（形容词）+ 宾语，4 个可选成分的全部 16 种组合
-for has_subj_adj, has_adverb, has_quant, has_obj_adj in itertools.product([False, True], repeat=4):
-    sentence = (
-        ("愚蠢的" if has_subj_adj else "")
-        + "我"
-        + ("愤怒地" if has_adverb else "")
-        + "踢"
-        + ("一颗" if has_quant else "")
-        + ("硬邦邦的" if has_obj_adj else "")
-        + "球"
-    )
+# 句式 7 有 4 个可有可无的成分，16 种组合都测一遍
+for subj_adj, adverb, quant, obj_adj in itertools.product([False, True], repeat=4):
+    sentence = ""
     expected = [("踢", "我", "SUBJ"), ("踢", "球", "OBJ")]
-    if has_subj_adj:
+    if subj_adj:
+        sentence += "愚蠢的"
         expected.append(("我", "愚蠢", "ADJ"))
-    if has_adverb:
+    sentence += "我"
+    if adverb:
+        sentence += "愤怒地"
         expected.append(("踢", "愤怒", "ADVERB"))
-    if has_quant:
+    sentence += "踢"
+    if quant:
+        sentence += "一颗"
         expected.append(("球", "一颗", "QUANT"))
-    if has_obj_adj:
+    if obj_adj:
+        sentence += "硬邦邦的"
         expected.append(("球", "硬邦邦", "ADJ"))
-    TEST_CASES.append(TestCase("句式 7", sentence, expected))
+    sentence += "球"
+    TEST_CASES.append(("句式 7", sentence, expected))
 
 TEST_CASES += [
-    TestCase("句式 7", "勇敢的狗追一只猫",
-             [("追", "狗", "SUBJ"), ("追", "猫", "OBJ"), ("狗", "勇敢", "ADJ"), ("猫", "一只", "QUANT")]),
+    ("句式 7", "勇敢的狗追一只猫", [("追", "狗", "SUBJ"), ("追", "猫", "OBJ"), ("狗", "勇敢", "ADJ"), ("猫", "一只", "QUANT")]),
 
-    # 加分项：主语 + 表语 + 连续多个形容词，第 i 个形容词在第 i 个槽位脑区
-    TestCase("加分项", "你真温柔善良大度",
-             [("真", "你", "SUBJ"), ("真", "温柔", "ADJ"), ("真", "善良", "ADJ2"), ("真", "大度", "ADJ3")]),
-    TestCase("加分项", "你真温柔善良大度可爱",
-             [("真", "你", "SUBJ"), ("真", "温柔", "ADJ"), ("真", "善良", "ADJ2"), ("真", "大度", "ADJ3"),
-              ("真", "可爱", "ADJ4")]),
+    ("加分项", "你真温柔善良大度",
+     [("真", "你", "SUBJ"), ("真", "温柔", "ADJ"), ("真", "善良", "ADJ2"), ("真", "大度", "ADJ3")]),
+    ("加分项", "你真温柔善良大度可爱",
+     [("真", "你", "SUBJ"), ("真", "温柔", "ADJ"), ("真", "善良", "ADJ2"), ("真", "大度", "ADJ3"), ("真", "可爱", "ADJ4")]),
 
-    # 其他组合：定语形容词与表语形容词同在一句；量词修饰主语
-    TestCase("其他", "聪明的我真善良", [("真", "我", "SUBJ"), ("真", "善良", "ADJ"), ("我", "聪明", "ADJ")]),
-    TestCase("其他", "一只猫追狗", [("追", "猫", "SUBJ"), ("追", "狗", "OBJ"), ("猫", "一只", "QUANT")]),
+    ("其他", "聪明的我真善良", [("真", "我", "SUBJ"), ("真", "善良", "ADJ"), ("我", "聪明", "ADJ")]),
+    ("其他", "一只猫追狗", [("追", "猫", "SUBJ"), ("追", "狗", "OBJ"), ("猫", "一只", "QUANT")]),
 ]</code></pre>
-      <p><code>Dependency</code> 是 namedtuple，可以直接和普通元组比较，所以用 <code>sorted(dependencies) == sorted(expected)</code> 判断即可，与依赖的顺序无关。句式 7 的组合里有 4 句与句式 2、4、5、6 的例句重复，保留它们是为了让 16 种组合完整列出。</p>
+      <p>解析结果和期望依赖都是普通元组，用 <code>sorted(dependencies) == sorted(expected)</code> 判断即可，与依赖的顺序无关。句式 7 的组合里有 4 句与句式 2、4、5、6 的例句重复，保留它们是为了让 16 种组合完整列出。</p>
     </div></li>
 
     <li><div>
       <h3>main.py：一键运行</h3>
-<pre><code>"""一键运行：解析全部测试用例，打印分词、依赖和是否与期望一致。"""
-from chinese_parser import parse
+<pre><code>from chinese_parser import parse
 from test_cases import TEST_CASES
 
 
 def main():
     passed = 0
-    for index, case in enumerate(TEST_CASES, 1):
-        words, dependencies = parse(case.sentence)
-        # Dependency 是 namedtuple，可直接与期望的普通元组比较；依赖顺序不影响结果
-        is_correct = sorted(dependencies) == sorted(case.expected)
-        if is_correct:
+    for i, (pattern, sentence, expected) in enumerate(TEST_CASES, 1):
+        words, dependencies = parse(sentence)
+        # 排序后再比，不管依赖输出的先后顺序
+        ok = sorted(dependencies) == sorted(expected)
+        if ok:
             passed += 1
-        print(f"[{index}] {case.pattern}  {case.sentence}")
+
+        print(f"[{i}] {pattern}  {sentence}")
         print("    分词：" + " / ".join(words))
         for head, dependent, label in dependencies:
             print(f"    ({head}, {dependent}, {label})")
-        print("    结果：" + ("正确" if is_correct else f"错误，期望 {case.expected}"))
+        print("    结果：" + ("正确" if ok else f"错误，期望 {expected}"))
+
     print(f"共 {len(TEST_CASES)} 个测试用例，正确 {passed} 个")
 
 
 if __name__ == "__main__":
     main()</code></pre>
-      <p>运行 <code>python main.py</code>，36 个用例大约 50 秒。助教要求“傻瓜式一键运行”，所以 README 里写清了两行命令：<code>pip install -r requirements.txt</code> 和 <code>python main.py</code>。</p>
+      <p>运行 <code>python main.py</code>，36 个用例大约 40 秒。助教要求“傻瓜式一键运行”，所以 README 里写清了两行命令：<code>pip install -r requirements.txt</code> 和 <code>python main.py</code>。</p>
     </div></li>
   </ol>
 </section>
 
 <section id="debugging">
   <h2>11 调试指南</h2>
-  <p>最有用的调试手段：在 <code>_strong_project</code> 末尾打印最后一轮的投影图，在每个词的 post 之后打印打开的脑区和纤维。第 9 节的轨迹表就是这样打出来的。</p>
+  <p>最有用的调试手段：在 <code>ParserBrain.parse()</code> 的 project* 循环结束后打印最后一轮的投影图，在每个词的 post 之后打印打开的脑区和纤维。第 9 节的轨迹表就是这样打出来的。</p>
   <div class="table-wrap"><table>
     <thead><tr><th>现象</th><th>多半是因为</th><th>怎么查</th></tr></thead>
     <tbody>
       <tr><td>多出一条依赖</td><td>某两个脑区在不该相连的时候同时打开、纤维也开着（见 2.4 节的原则）</td><td>看这条依赖对应的纤维是在哪个词的 project* 里出现的，再检查前一个词的 post 有没有关掉它</td></tr>
       <tr><td>依赖里出现 <code>&lt;NON-WORD&gt;</code></td><td>投影进了一个没有真实神经集的脑区，或者多个神经集叠在同一个脑区里</td><td>检查抑制因子是否用对（0 号还是 1 号），以及连续形容词有没有分到不同槽位</td></tr>
       <tr><td>少了一条依赖</td><td>那条纤维在名词或动词出现时没有被打开，或者目标脑区被抑制了</td><td>检查 pre 规则，以及对应脑区当时的抑制集合</td></tr>
-      <tr><td><code>ValueError: 词汇表中没有这些词</code></td><td>分词切出了词汇表以外的词</td><td>把词加进 <code>LEXICON</code>；它会被自动加入 jieba</td></tr>
-      <tr><td><code>KeyError</code>：某个词</td><td>词在词汇表里，但它的词性没有对应的动作</td><td>检查 <code>CATEGORY_ACTIONS</code></td></tr>
+      <tr><td><code>ValueError: 词汇表里没有这些词</code></td><td>分词切出了词汇表以外的词</td><td>把词加进 <code>LEXEME_DICT</code>；它会被自动加入 jieba</td></tr>
+      <tr><td><code>KeyError</code>：某个词</td><td>词在词汇表里，但它的词性没有对应的规则函数</td><td>检查 <code>POS_RULES</code></td></tr>
       <tr><td>每次运行结果不同</td><td><code>brain.py</code> 中 truncnorm 使用全局随机数</td><td>确认 <code>brain.py</code> 第 414 行带有 <code>random_state=rng</code>（见第 10 节第 1 步）</td></tr>
     </tbody>
   </table></div>
@@ -1030,7 +1092,7 @@ if __name__ == "__main__":
     <li><strong>连续的定语形容词</strong>，如“聪明勇敢的我踢球”：“聪明”后面不是“的”，被当成了表语，结果多出一条 <code>(踢, 聪明, ADJ)</code>，并把“勇敢”连到“我”上 <span class="tag verified">实测</span>。课件没有要求这种句式。要支持的话，可以改成“往后看到第一个助词再决定”，并给定语形容词也分槽位。</li>
     <li><strong>不合语法的句子不会报错</strong>，如“狗哭了猫”：只输出 <code>(哭, 狗, SUBJ)</code>，“猫”被悄悄丢掉了 <span class="tag verified">实测</span>。这就是论文说的“空投影错误”；如果想加分，可以检测“实词的 project* 什么也没投影”并打印警告 <span class="tag advice">建议</span>。</li>
     <li><strong>不带“地”的副词</strong>（很、也、已经）没有对应的词性，目前不支持。</li>
-    <li><strong>表语形容词最多 4 个</strong>，超过会报错；要支持更多，就在 <code>PREDICATIVE_ADJ_AREAS</code> 里多加几个脑区。</li>
+    <li><strong>表语形容词最多 4 个</strong>，超过会报错；要支持更多，就在 <code>PRED_ADJ_AREAS</code> 里多加几个脑区。</li>
     <li><strong>“真”按课件约定当系词</strong>。语言学上它是程度副词，报告里可以说明这是按作业要求作的处理。</li>
   </ul>
 </section>
